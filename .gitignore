@@ -7,5 +7,6 @@ demo-data/
 coverage/
 qr-attendance-deploy.zip
 backups/
+caddy-sites/
 *.tsbuildinfo
 marketing/videos/*.mp4

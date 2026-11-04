@@ -112,6 +112,7 @@ services:
       DEMO_WEBSITE_DOMAINS: ${DEMO_WEBSITE_DOMAINS:-}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy-sites:/etc/caddy/sites:ro   # other websites on this server (e.g. AssetFlow); kept across updates
       - caddy_data:/data
       - caddy_config:/config
 

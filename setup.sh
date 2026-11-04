@@ -140,7 +140,7 @@ else
 fi
 DEMO_WEBSITE_DOMAINS=$(grep -E '^DEMO_WEBSITE_DOMAINS=' .env | head -1 | cut -d= -f2- || true)
 
-mkdir -p data data-demo backups
+mkdir -p data data-demo backups caddy-sites
 chown -R 1000:1000 data data-demo
 
 # ---------------------------------------------------------------------------------------------------------------

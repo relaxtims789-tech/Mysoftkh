@@ -272,6 +272,17 @@ How the demo behaves:
 - Logs: `docker compose logs -f demo`. To switch the demo off: empty `DEMO_DOMAIN=` in `.env`, run `bash setup.sh`, then
   `docker compose rm -sf demo`.
 
+## Other websites on the same server
+
+QR Attendance's Caddy (option A) can also serve other sites on this server, for example AssetFlow at
+`www.asset.mysoftkh.com`. Each one is a small `*.caddy` file in `/opt/qr-attendance/caddy-sites/`, which Caddy loads
+in addition to its own Caddyfile. Updating QR Attendance never changes that folder, so those sites keep working.
+AssetFlow's `deploy-shared.sh` writes its own file there (`assetflow.caddy`). After changing a file by hand, reload:
+
+```bash
+docker exec qr-attendance-caddy-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+```
+
 ## Updating to a new version
 
 On your PC run `npm run package` again and upload the new zip with WinSCP (replace the old one). Then on the server:

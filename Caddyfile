@@ -15,3 +15,7 @@
 		reverse_proxy app:3200
 	}
 }
+
+# Other websites on this server (e.g. AssetFlow at www.asset.mysoftkh.com): one *.caddy file each in the
+# caddy-sites folder next to this file. Updates of QR Attendance never touch that folder. Empty folder = nothing extra.
+import /etc/caddy/sites/*.caddy
