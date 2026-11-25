@@ -112,6 +112,11 @@ The server also checks:
 - Two scans within the configured interval return **"Attendance already recorded."**. Scans are serialised per employee
   with a database lock, so even simultaneous taps create one record.
 - Every change (corrections, approvals, settings, QR regeneration, phone approvals, log-ins) is written to the audit log.
+- **Forgot password** (admins, HR and managers, at `/admin/forgot`): a one-time link is emailed that works for 30 minutes.
+  Only a hash of the link is stored, the answer is the same for unknown emails, at most 3 emails per account per hour
+  are sent, and setting the new password ends every session of the account. Employees are still reset by HR. The email
+  account is set by the super admin in **Platform settings → Email for password recovery** (any SMTP account, e.g. Gmail
+  with an App password, or Brevo); its password is stored encrypted and **Send test email** checks it.
 - Responses carry security headers (CSP, HSTS behind https, Permissions-Policy limiting camera and GPS to the app).
 
 Selfie or face verification can be added later as a fifth check. See "Not built yet".

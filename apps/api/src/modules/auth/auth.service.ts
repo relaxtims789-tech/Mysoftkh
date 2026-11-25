@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { billingStatus } from '../../domain/billing';
 import { localParts } from '../../domain/time';
 import { randomUUID } from 'crypto';
@@ -9,11 +9,17 @@ import { badRequest, unauthorized } from '../../common/errors';
 import { DUMMY_PASSWORD_HASH, hashPassword, randomToken, sha256, verifyPassword } from '../../common/crypto';
 import { AuditService } from '../audit/audit.service';
 import { looksLikePhone, normalizePhone } from '../../common/phone';
+import { MailService } from '../core/mail.service';
+import { resetEmail } from './reset-email';
 
 const MAX_FAILED_LOGINS = 5;
 const LOCK_MINUTES = 15;
 /** A just-rotated refresh token may be presented again this long (two tabs refreshing together). */
 const ROTATION_GRACE_SECONDS = 20;
+/** Forgot-password links work once, for this long. */
+export const RESET_MINUTES = 30;
+/** At most this many reset emails per account per hour (more requests are ignored quietly). */
+const RESETS_PER_HOUR = 3;
 
 export interface SessionMeta {
   ip: string;
@@ -30,7 +36,9 @@ export interface IssuedSession {
 
 @Injectable()
 export class AuthService {
-  constructor(private readonly db: Db, private readonly audit: AuditService) {}
+  private readonly log = new Logger('Auth');
+
+  constructor(private readonly db: Db, private readonly audit: AuditService, private readonly mail: MailService) {}
 
   async login(companyCode: string | undefined, login: string, password: string, meta: SessionMeta): Promise<IssuedSession> {
     const name = login.trim().toLowerCase();
@@ -160,6 +168,68 @@ export class AuthService {
     const fam = rawRefresh ? await this.db.maybeOne('SELECT family_id FROM refresh_tokens WHERE token_hash = $1', [sha256(rawRefresh)]) : null;
     await this.revokeAll(user.id, fam?.family_id);
     await this.audit.log({ companyId: user.companyId, userId: user.id, action: 'change_password', module: 'auth', recordId: user.id, ip });
+  }
+
+  /**
+   * Forgot password: emails a one-time link to the account with this email. The answer is the same whether or not
+   * the email belongs to an account, so the page cannot be used to find out who has one. Employees are reset by HR.
+   */
+  async forgotPassword(email: string, lang: 'en' | 'km', ip: string): Promise<void> {
+    if (config.demoMode) throw badRequest('Password reset is turned off in the demo.', 'RESET_DEMO');
+    if (!(await this.mail.ready())) throw badRequest('Password reset by email is not set up yet. Ask your company admin to reset your password.', 'RESET_NOT_SET_UP');
+    const user = await this.db.maybeOne(
+      `SELECT u.id, u.name, u.email, u.company_id FROM users u LEFT JOIN companies c ON c.id = u.company_id
+        WHERE lower(u.email) = $1 AND u.role <> 'employee' AND u.status = 'active' AND (u.company_id IS NULL OR c.status = 'active')`,
+      [email.trim().toLowerCase()],
+    );
+    if (!user) return;
+    const recent = await this.db.one(`SELECT count(*)::int AS n FROM password_resets WHERE user_id = $1 AND created_at > now() - interval '1 hour'`, [user.id]);
+    if (recent.n >= RESETS_PER_HOUR) return;
+    const token = randomToken(32);
+    // A new link replaces older ones.
+    await this.db.query('UPDATE password_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [user.id]);
+    await this.db.query(
+      `INSERT INTO password_resets (user_id, token_hash, expires_at, ip_address) VALUES ($1, $2, now() + make_interval(mins => $3::int), $4)`,
+      [user.id, sha256(token), RESET_MINUTES, ip],
+    );
+    await this.audit.log({ companyId: user.company_id, userId: user.id, action: 'password_reset_requested', module: 'auth', recordId: user.id, ip });
+    // The link carries the token after "#", so it never reaches server logs or other sites.
+    const link = `${config.publicUrl}/admin/reset#${token}`;
+    // Sent in the background: a slow or failing mail server must not make the answer differ between accounts.
+    this.mail.send(resetEmail(lang, user.email, user.name, link, RESET_MINUTES)).catch((e) => this.log.warn(`Reset email failed: ${(e as Error).message}`));
+  }
+
+  private async resetRow(token: string) {
+    const row = token
+      ? await this.db.maybeOne(
+          `SELECT r.id, r.user_id, u.email, u.name, u.company_id FROM password_resets r JOIN users u ON u.id = r.user_id
+             LEFT JOIN companies c ON c.id = u.company_id
+            WHERE r.token_hash = $1 AND r.used_at IS NULL AND r.expires_at > now() AND u.status = 'active' AND (u.company_id IS NULL OR c.status = 'active')`,
+          [sha256(token)],
+        )
+      : null;
+    if (!row) throw badRequest('This link has expired or was already used. Ask for a new one.', 'RESET_LINK_INVALID');
+    return row;
+  }
+
+  /** Who a reset link is for (shown on the new-password page). */
+  async checkReset(token: string) {
+    const r = await this.resetRow(token);
+    return { email: r.email, name: r.name };
+  }
+
+  /** Sets a new password from a reset link; every session of the account ends and a lock-out is lifted. */
+  async resetPassword(token: string, password: string, ip: string): Promise<{ login: string }> {
+    const r = await this.resetRow(token);
+    const used = await this.db.query('UPDATE password_resets SET used_at = now() WHERE id = $1 AND used_at IS NULL RETURNING id', [r.id]);
+    if (!used.length) throw badRequest('This link has expired or was already used. Ask for a new one.', 'RESET_LINK_INVALID');
+    await this.db.query(
+      'UPDATE users SET password_hash = $2, must_change_password = false, failed_logins = 0, locked_until = NULL, updated_at = now() WHERE id = $1',
+      [r.user_id, await hashPassword(password)],
+    );
+    await this.revokeAll(r.user_id);
+    await this.audit.log({ companyId: r.company_id, userId: r.user_id, action: 'reset_password_by_email', module: 'auth', recordId: r.user_id, ip });
+    return { login: r.email };
   }
 
   /** Profile for a user id (right after sign-in, before the guard has built an AuthUser). */

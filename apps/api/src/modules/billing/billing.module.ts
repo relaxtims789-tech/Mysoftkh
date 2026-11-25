@@ -86,6 +86,12 @@ class PlatformSettingsDto {
   @ApiPropertyOptional({ description: 'Write-only; empty string removes it' }) @opt() @IsString() @MaxLength(200) telegramBotToken?: string;
   @ApiPropertyOptional({ description: "Admins' bot token. Write-only; empty string removes it" }) @opt() @IsString() @MaxLength(200) telegramAdminBotToken?: string;
   @opt() @IsString() @MaxLength(60) telegramChatId?: string;
+  @ApiPropertyOptional({ example: 'smtp.gmail.com' }) @opt() @IsString() @MaxLength(200) smtpHost?: string;
+  @ApiPropertyOptional({ example: 587, nullable: true }) @opt() @ValidateIf((_, v) => v !== null) @IsInt() @Min(1) @Max(65535) smtpPort?: number | null;
+  @opt() @IsString() @MaxLength(200) smtpUser?: string;
+  @ApiPropertyOptional({ description: 'Write-only; empty string removes it' }) @opt() @IsString() @MaxLength(300) smtpPassword?: string;
+  @ApiPropertyOptional({ example: 'MySoft Attendance' }) @opt() @IsString() @MaxLength(80) mailFromName?: string;
+  @ApiPropertyOptional({ example: 'no-reply@mysoftkh.com' }) @opt() @ValidateIf((_, v) => v !== '') @IsEmail({}, { message: 'Enter a valid send-from email address.' }) @MaxLength(200) mailFromAddress?: string;
 }
 class AdjustDto {
   @opt() @IsBoolean() exempt?: boolean;
@@ -262,6 +268,13 @@ export class PlatformController {
   @HttpCode(200)
   telegramTest() {
     return this.billing.testTelegram();
+  }
+
+  @Post('settings/email-test')
+  @HttpCode(200)
+  @ApiOperation({ summary: "Send a test email to the super admin's own address with the saved SMTP settings." })
+  emailTest(@CurrentUser() u: AuthUser) {
+    return this.billing.testEmail(u);
   }
 
   @Get('tiers')

@@ -23,6 +23,7 @@ interface Settings {
   salesPhone: string | null; salesTelegram: string | null; salesEmail: string | null; salesTelegramQr: string | null; defaultTelegramQr: string; telegramBotTokenSet: boolean; telegramChatId: string | null;
   telegramBotUsername: string | null; telegramSetupAt: string | null; appUrl: string;
   telegramAdminBotTokenSet: boolean; telegramAdminBotUsername: string | null; telegramAdminSetupAt: string | null; manageUrl: string;
+  smtpHost: string | null; smtpPort: number | null; smtpUser: string | null; smtpPasswordSet: boolean; mailFromName: string | null; mailFromAddress: string | null; mailReady: boolean;
 }
 
 const addMonths = (date: string, n: number) => {
@@ -272,7 +273,7 @@ export function PlatformSettings() {
   const tl = useLoad(() => api<(Tier & { id: string })[]>('/platform/tiers'), []);
   const [f, setF] = useState<Settings | null>(null);
   const [tiers, setTiers] = useState<Tier[]>([]);
-  const [secrets, setSecrets] = useState({ paywayApiKey: '', telegramBotToken: '', telegramAdminBotToken: '' });
+  const [secrets, setSecrets] = useState({ paywayApiKey: '', telegramBotToken: '', telegramAdminBotToken: '', smtpPassword: '' });
   const reloadSettings = async () => {
     const st = await api<Settings>('/platform/settings').catch(() => null);
     if (st) { setF(st); s.setData(st); }
@@ -292,7 +293,9 @@ export function PlatformSettings() {
       abaAccountName: f!.abaAccountName ?? '', abaAccountNumber: f!.abaAccountNumber ?? '', acledaAccountName: f!.acledaAccountName ?? '', acledaAccountNumber: f!.acledaAccountNumber ?? '',
       paywayEnabled: f!.paywayEnabled, paywaySandbox: f!.paywaySandbox, paywayMerchantId: f!.paywayMerchantId ?? '',
       salesPhone: f!.salesPhone ?? '', salesTelegram: f!.salesTelegram ?? '', salesEmail: f!.salesEmail ?? '', telegramChatId: f!.telegramChatId ?? '',
+      smtpHost: f!.smtpHost ?? '', smtpPort: f!.smtpPort || null, smtpUser: f!.smtpUser ?? '', mailFromName: f!.mailFromName ?? '', mailFromAddress: f!.mailFromAddress ?? '',
     };
+    if (secrets.smtpPassword) body.smtpPassword = secrets.smtpPassword;
     if (secrets.paywayApiKey) body.paywayApiKey = secrets.paywayApiKey;
     if (secrets.telegramBotToken) body.telegramBotToken = secrets.telegramBotToken;
     if (secrets.telegramAdminBotToken) body.telegramAdminBotToken = secrets.telegramAdminBotToken;
@@ -303,7 +306,7 @@ export function PlatformSettings() {
       setF(r);
       s.setData(r);
       tl.setData(tr);
-      setSecrets({ paywayApiKey: '', telegramBotToken: '', telegramAdminBotToken: '' });
+      setSecrets({ paywayApiKey: '', telegramBotToken: '', telegramAdminBotToken: '', smtpPassword: '' });
     }
   }
 
@@ -423,6 +426,34 @@ export function PlatformSettings() {
             <Field label={t('Chat ID')}>{text('telegramChatId', '123456789')}</Field>
           </div>
           <div><button className="btn sm" disabled={busy} onClick={() => run(() => api('/platform/settings/telegram-test', { method: 'POST' }), t('Test message sent'))}>{t('Send a test message')}</button></div>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-head"><h2>{t('Email for password recovery')}</h2>{f.mailReady ? <Badge tone="good">{t('On')}</Badge> : <Badge tone="muted">{t('Off')}</Badge>}</div>
+        <div className="card-body stack">
+          <p className="muted" style={{ margin: 0 }}>{t('Sends "Forgot password?" links to admins, HR and managers. Use any email account that allows SMTP: Gmail (turn on 2-step verification, then create an App password), Brevo, Zoho Mail or your host.')}</p>
+          <div className="grid3">
+            <Field label={t('SMTP server')}>{text('smtpHost', 'smtp.gmail.com')}</Field>
+            <Field label={t('Port')} hint={t('587 for most servers, 465 for SSL.')}>
+              <input className="input" type="number" min={1} max={65535} value={f.smtpPort ?? ''} placeholder="587" onChange={(e) => set('smtpPort', e.target.value === '' ? null : Number(e.target.value))} />
+            </Field>
+            <Field label={t('Username')}>{text('smtpUser', 'no-reply@mysoftkh.com')}</Field>
+          </div>
+          <div className="grid3">
+            <Field label={t('Password')} hint={f.smtpPasswordSet ? t('Saved. Type a new one to replace it.') : t('Not set.')}>
+              <input className="input" type="password" autoComplete="new-password" value={secrets.smtpPassword} onChange={(e) => setSecrets({ ...secrets, smtpPassword: e.target.value })} placeholder={f.smtpPasswordSet ? '••••••••' : ''} />
+            </Field>
+            <Field label={t('Send as (name)')}>{text('mailFromName', 'MySoft Attendance')}</Field>
+            <Field label={t('Send from (email)')} hint={t('Usually the same as the username.')}>{text('mailFromAddress', 'no-reply@mysoftkh.com')}</Field>
+          </div>
+          <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
+            <button className="btn sm" disabled={busy} onClick={async () => {
+              const r = await run(() => api<{ ok: boolean; to: string }>('/platform/settings/email-test', { method: 'POST' }));
+              if (r) alert(t('Test email sent to {email}. Check that inbox (and spam).', { email: r.to }));
+            }}>{t('Send test email')}</button>
+            <span className="faint small">{t('Save the settings at the bottom first; the test goes to your own email.')}</span>
+          </div>
         </div>
       </div>
 

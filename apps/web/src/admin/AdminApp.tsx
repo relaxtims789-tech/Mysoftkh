@@ -5,7 +5,7 @@ import { api, getCompanyOverride, login, logout, setCompanyOverride } from '../l
 import { isAdmin, ROLE_LABEL, useAuth } from '../lib/auth';
 import { lang, t } from '../lib/i18n';
 import { Icon, IconName } from '../components/Icon';
-import { APP_NAME, BrandLockup } from '../components/Brand';
+import { APP_NAME } from '../components/Brand';
 import { LangSwitch } from '../components/LangSwitch';
 import { Alert, Avatar, ErrorText, Field, Loading, useAction } from '../components/ui';
 import { ChangePassword, PasswordInput } from '../employee/Login';
@@ -34,6 +34,8 @@ import { Payments, PlatformSettings, Subscriptions } from './Platform';
 import { Visitors } from './Visitors';
 import { Guides } from './Guides';
 import { DemoBanner, DemoLoginCard } from '../components/Demo';
+import { AuthShell } from './AuthShell';
+import { ForgotPassword, ResetPassword } from './PasswordReset';
 import { useDemo } from '../lib/demo';
 
 function StaffLogin() {
@@ -46,40 +48,25 @@ function StaffLogin() {
     await run(() => login({ login: email.trim(), password }));
   }
   return (
-    <div className="login-wrap">
-      <div className="login-art">
-        <BrandLockup size="lg" />
-        <div className="stack" style={{ gap: 20 }}>
-          <h2>{t("Attendance with a printed QR code and your staff's own phones.")}</h2>
-          <ul>
-            <li><Icon name="pin" /> {t('GPS geofence at every branch')}</li>
-            <li><Icon name="phone" /> {t('One registered phone per employee')}</li>
-            <li><Icon name="chart" /> {t('Live dashboard and payroll-ready reports')}</li>
-          </ul>
-        </div>
-        <span style={{ opacity: 0.7, fontSize: 12 }}>{t('No tablets, kiosks or attendance machines needed.')}</span>
+    <AuthShell onSubmit={submit}>
+      <div>
+        <h1>{t('Admin sign-in')}</h1>
+        <p className="muted">{t('For administrators, HR and managers.')}</p>
       </div>
-      <div className="login-form">
-        <form onSubmit={submit}>
-          <div className="login-form-brand"><BrandLockup size="sm" /></div>
-          <div>
-            <h1>{t('Admin sign-in')}</h1>
-            <p className="muted">{t('For administrators, HR and managers.')}</p>
-          </div>
-          {demo && <DemoLoginCard demo={demo} kind="admin" onUse={() => { setEmail(demo.adminLogin ?? ''); setPassword(demo.password ?? ''); }} />}
-          <Field label={demo ? t('Email, phone number or demo sign-in') : t('Email or phone number')} htmlFor="em">
-            <input id="em" className="input lg" type="text" inputMode="email" autoCapitalize="none" autoCorrect="off" autoComplete="username" placeholder={t('name@company.com or 012 345 678')} value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
-          </Field>
-          <Field label={t('Password')} htmlFor="pw">
-            <PasswordInput id="pw" value={password} onChange={setPassword} autoComplete="current-password" />
-          </Field>
-          <ErrorText error={error} />
-          <button className="btn primary lg block" disabled={busy}>{busy ? t('Signing in…') : t('Sign in')}</button>
-          <p className="faint small center">{t('Employees: use the')} <a href="/app">{t('attendance app')}</a>{lang === 'km' ? '។' : '.'}</p>
-          <div className="center"><LangSwitch /></div>
-        </form>
+      {demo && <DemoLoginCard demo={demo} kind="admin" onUse={() => { setEmail(demo.adminLogin ?? ''); setPassword(demo.password ?? ''); }} />}
+      <Field label={demo ? t('Email, phone number or demo sign-in') : t('Email or phone number')} htmlFor="em">
+        <input id="em" className="input lg" type="text" inputMode="email" autoCapitalize="none" autoCorrect="off" autoComplete="username" placeholder={t('name@company.com or 012 345 678')} value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
+      </Field>
+      <div className="stack tight">
+        <Field label={t('Password')} htmlFor="pw">
+          <PasswordInput id="pw" value={password} onChange={setPassword} autoComplete="current-password" />
+        </Field>
+        {!demo && <a className="small" style={{ alignSelf: 'flex-end' }} href="/admin/forgot">{t('Forgot password?')}</a>}
       </div>
-    </div>
+      <ErrorText error={error} />
+      <button className="btn primary lg block" disabled={busy}>{busy ? t('Signing in…') : t('Sign in')}</button>
+      <p className="faint small center">{t('Employees: use the')} <a href="/app">{t('attendance app')}</a>{lang === 'km' ? '។' : '.'}</p>
+    </AuthShell>
   );
 }
 
@@ -288,6 +275,9 @@ function Layout({ children }: { children: ReactNode }) {
 export default function AdminApp() {
   const { user, ready } = useAuth();
   const location = useLocation();
+  // Forgot password / reset link: shown whether or not someone is signed in on this browser.
+  if (location.pathname === '/admin/forgot') return <ForgotPassword />;
+  if (location.pathname === '/admin/reset') return <ResetPassword />;
   if (!ready) return <Loading />;
   if (!user) return <StaffLogin />;
   if (user.mustChangePassword || location.pathname === '/admin/password') return <ChangePassword voluntary={!user.mustChangePassword} />;

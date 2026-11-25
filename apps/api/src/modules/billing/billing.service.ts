@@ -14,6 +14,8 @@ import { localParts } from '../../domain/time';
 import { AuditService, diff } from '../audit/audit.service';
 import { UploadsService } from '../uploads/uploads.service';
 import { TelegramService } from '../core/telegram.service';
+import { MailService } from '../core/mail.service';
+import { escapeHtml } from '../../common/html';
 import { checkTransaction, CheckResult, PaywayConfig, purchaseForm } from './payway';
 
 /** SET clause recording the policy acceptance on an invoice; `n` is the parameter number of the version, then user and ip follow. */
@@ -46,6 +48,13 @@ export interface PlatformSettingsInput {
   /** Admins' bot (Mini App /manage). Empty string clears it; undefined keeps it. */
   telegramAdminBotToken?: string;
   telegramChatId?: string | null;
+  /** Email for forgot-password links. smtpPassword: empty string clears it; undefined keeps it. */
+  smtpHost?: string | null;
+  smtpPort?: number | null;
+  smtpUser?: string | null;
+  smtpPassword?: string;
+  mailFromName?: string | null;
+  mailFromAddress?: string | null;
 }
 
 export interface SignupInput {
@@ -82,7 +91,7 @@ export class BillingService {
   /** Tests replace this to fake PayWay. */
   paywayFetch: typeof fetch = fetch;
 
-  constructor(private readonly db: Db, private readonly audit: AuditService, private readonly uploads: UploadsService, private readonly telegram: TelegramService) {}
+  constructor(private readonly db: Db, private readonly audit: AuditService, private readonly uploads: UploadsService, private readonly telegram: TelegramService, private readonly mail: MailService) {}
 
   today(): string {
     return localParts(new Date(), PLATFORM_TZ).date;
@@ -144,6 +153,8 @@ export class BillingService {
       telegramBotUsername: r.telegram_bot_username, telegramSetupAt: r.telegram_setup_at,
       telegramAdminBotTokenSet: !!openSecret(config.jwtSecret, r.telegram_admin_bot_token), telegramAdminBotUsername: r.telegram_admin_bot_username,
       telegramAdminSetupAt: r.telegram_admin_setup_at, manageUrl: `${config.publicUrl.replace(/\/$/, '')}/manage`, appUrl: `${config.publicUrl.replace(/\/$/, '')}/app`,
+      smtpHost: r.smtp_host, smtpPort: r.smtp_port, smtpUser: r.smtp_user, smtpPasswordSet: !!openSecret(config.jwtSecret, r.smtp_password),
+      mailFromName: r.mail_from_name, mailFromAddress: r.mail_from_address, mailReady: !!(r.smtp_host && r.mail_from_address),
     };
   }
 
@@ -165,6 +176,13 @@ export class BillingService {
         pick(input.paywayEnabled, r.payway_enabled), pick(input.paywaySandbox, r.payway_sandbox), trimOrNull(input.paywayMerchantId, r.payway_merchant_id),
         seal(input.paywayApiKey, r.payway_api_key), trimOrNull(input.salesPhone, r.sales_phone), trimOrNull(input.salesTelegram, r.sales_telegram),
         trimOrNull(input.salesEmail, r.sales_email), seal(input.telegramBotToken, r.telegram_bot_token), trimOrNull(input.telegramChatId, r.telegram_chat_id),
+      ],
+    );
+    await this.db.query(
+      `UPDATE platform_settings SET smtp_host = $1, smtp_port = $2, smtp_user = $3, smtp_password = $4, mail_from_name = $5, mail_from_address = $6 WHERE id = 1`,
+      [
+        trimOrNull(input.smtpHost, r.smtp_host), input.smtpPort === undefined ? r.smtp_port : input.smtpPort || null, trimOrNull(input.smtpUser, r.smtp_user),
+        seal(input.smtpPassword, r.smtp_password), trimOrNull(input.mailFromName, r.mail_from_name), trimOrNull(input.mailFromAddress, r.mail_from_address)?.toLowerCase() ?? null,
       ],
     );
     if (input.telegramAdminBotToken !== undefined) {
@@ -692,6 +710,27 @@ export class BillingService {
     const j = await res.json().catch(() => ({}));
     if (!res.ok) throw badRequest(`Telegram said: ${j.description ?? 'error'}`, 'TELEGRAM_FAILED');
     return { ok: true };
+  }
+
+  /** Super admin: send a test email to their own address (the mail server's error is shown). */
+  async testEmail(actor: AuthUser) {
+    if (!(await this.mail.ready())) throw badRequest('Enter the SMTP server and the send-from address first, then save.', 'EMAIL_NOT_SET');
+    const me = await this.db.one('SELECT email, name FROM users WHERE id = $1', [actor.id]);
+    if (!me.email) throw badRequest('Your account has no email address to send the test to.', 'NO_EMAIL');
+    try {
+      await this.mail.send({
+        to: me.email,
+        subject: 'MySoft Attendance: email works',
+        text: `Hello ${me.name},
+
+This test shows that MySoft Attendance can send email. Forgot-password links will be sent this way.
+`,
+        html: `<p>Hello ${escapeHtml(me.name)},</p><p>This test shows that MySoft Attendance can send email. Forgot-password links will be sent this way.</p>`,
+      });
+    } catch (e) {
+      throw badRequest(`The mail server said: ${(e as Error).message}`, 'EMAIL_FAILED');
+    }
+    return { ok: true, to: me.email };
   }
 
   assertSuper(user: AuthUser) {
