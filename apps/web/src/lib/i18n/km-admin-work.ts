@@ -397,7 +397,6 @@ export default {
   // ---------- personal leave ----------
   "Annual, sick, special and personal leave each have their own balance, set in Settings. Set each employee's gender on their profile to show maternity (90 days) or paternity (7 days) leave.": "ច្បាប់ប្រចាំឆ្នាំ ច្បាប់ឈឺ ច្បាប់ពិសេស និងច្បាប់ផ្ទាល់ខ្លួន មានសមតុល្យផ្ទាល់ខ្លួន កំណត់នៅក្នុងការកំណត់។ កំណត់ភេទរបស់បុគ្គលិកម្នាក់ៗនៅក្នុងប្រវត្តិរូប ដើម្បីបង្ហាញច្បាប់មាតុភាព (90 ថ្ងៃ) ឬបិតុភាព (7 ថ្ងៃ)។",
   "Hours shown for an {n} h work day; each employee uses their own schedule. Leave empty for no limit. Each type has its own balance: every annual, sick, special or personal leave is cut from its own balance. Sick leave of 2 days or more asks for a photo of the medical certificate.": "ម៉ោងបង្ហាញសម្រាប់ថ្ងៃធ្វើការ {n} ម៉ោង បុគ្គលិកម្នាក់ៗប្រើកាលវិភាគរបស់ខ្លួន។ ទុកទទេ = មិនកំណត់។ ប្រភេទនីមួយៗមានសមតុល្យផ្ទាល់ខ្លួន៖ ច្បាប់ប្រចាំឆ្នាំ ច្បាប់ឈឺ ច្បាប់ពិសេស ឬច្បាប់ផ្ទាល់ខ្លួន កាត់ពីសមតុល្យរបស់វាផ្ទាល់។ ច្បាប់ឈឺចាប់ពី 2 ថ្ងៃឡើងទៅ ត្រូវការរូបថតលិខិតបញ្ជាក់ពីគ្រូពេទ្យ។",
-  "The bot posts staff leave requests to your company's Telegram group. Tick more below if a group should also get check-ins, check-outs or fix-scan requests.": "បូតផ្ញើសំណើច្បាប់របស់បុគ្គលិកទៅក្រុម Telegram របស់ក្រុមហ៊ុន។ ធីកបន្ថែមខាងក្រោម ប្រសិនបើក្រុមណាមួយត្រូវទទួលការចុះវត្តមានចូល ចេញ ឬសំណើកែការស្កេនផងដែរ។",
 
   // ---------- leave balance option 1 / 2 ----------
   "How leave is counted": "របៀបរាប់ច្បាប់",

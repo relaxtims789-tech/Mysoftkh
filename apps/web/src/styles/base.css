@@ -105,7 +105,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 640px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
-.spacer { height: 12px; }
 .hide-sm { }
 @media (max-width: 720px) { .hide-sm { display: none !important; } }
 
@@ -234,7 +233,6 @@ table.table { width: 100%; border-collapse: collapse; }
 .kv { display: grid; grid-template-columns: 140px 1fr; gap: 8px 12px; }
 .kv dt { color: var(--text-2); font-size: 13px; }
 .kv dd { margin: 0; font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
-.divider { height: 1px; background: var(--border); margin: 4px 0; }
 .code-box { font-family: var(--mono); background: var(--surface-3); border: 1px dashed var(--border-strong); padding: 10px 12px; border-radius: 8px; word-break: break-all; font-size: 13px; }
 
 /* Small number summaries (phone history, payslips) */

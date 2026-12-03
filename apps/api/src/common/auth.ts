@@ -14,7 +14,6 @@ import { localParts } from '../domain/time';
 const ALLOWED_WHEN_EXPIRED = /^\/api\/(auth|billing)(\/|\?|$)/;
 
 export type Role = 'super_admin' | 'company_admin' | 'hr' | 'manager' | 'employee';
-export const ROLES: Role[] = ['super_admin', 'company_admin', 'hr', 'manager', 'employee'];
 /** Roles that manage a whole company. */
 export const ADMIN_ROLES: Role[] = ['super_admin', 'company_admin', 'hr'];
 /** Roles that see other people's attendance (managers only for their departments). */

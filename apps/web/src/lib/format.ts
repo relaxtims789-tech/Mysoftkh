@@ -132,6 +132,5 @@ export function daysAndHours(hours: number, perDay: number): string {
   return Math.abs(hours) + 0.001 < (perDay > 0 ? perDay : 8) ? h : `${daysHours(hours, perDay)} · ${h}`;
 }
 
-export const TYPE_LABEL: Record<string, string> = { check_in: t('Check-in'), lunch_out: t('Lunch-out'), lunch_in: t('Lunch-in'), check_out: t('Check-out') };
 
 export const SOURCE_LABEL: Record<string, string> = { qr: t('QR'), button: t('Phone button'), manual: t('Manual'), correction: t('Correction'), zkteco: t('ZKTeco'), face: t('Face'), import: t('Import') };

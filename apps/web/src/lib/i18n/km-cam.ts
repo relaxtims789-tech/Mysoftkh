@@ -1,21 +1,8 @@
 // Khmer for leave approvers, position levels, API key permissions, roles and the check-in / check-out rules.
 export default {
-  'Staff attendance app': 'កម្មវិធីចុះវត្តមានបុគ្គលិក',
-  'Admin, HR and managers': 'អ្នកគ្រប់គ្រង HR និងប្រធានផ្នែក',
-  'Telegram bots': 'Telegram bots',
-  'Staff check in from Telegram, and admins get approvals and alerts there. Create the bots with @BotFather.':
-    'បុគ្គលិកចុះវត្តមានពី Telegram ហើយអ្នកគ្រប់គ្រងទទួលការអនុម័ត និងការជូនដំណឹងនៅទីនោះ។ បង្កើត bot ដោយប្រើ @BotFather។',
-  'Bot tokens': 'Bot tokens',
-  'Staff bot token': 'Token របស់ bot បុគ្គលិក',
   'Admin bot token': 'Token របស់ bot អ្នកគ្រប់គ្រង',
-  'Chat ID for server alerts': 'Chat ID សម្រាប់ការជូនដំណឹងពីម៉ាស៊ីនមេ',
-  'Optional. Send the staff bot a message, then put your chat ID here.': 'ស្រេចចិត្ត។ ផ្ញើសារទៅ bot បុគ្គលិក រួចដាក់ chat ID របស់អ្នកនៅទីនេះ។',
-  'Staff open the attendance app from this bot': 'បុគ្គលិកបើកកម្មវិធីចុះវត្តមានពី bot នេះ',
   "for admins, HR and managers: today's attendance, live list, one-tap approvals, staff history, and alerts (new requests, morning summary, late and absent, refused scans).":
     'សម្រាប់អ្នកគ្រប់គ្រង HR និងប្រធានផ្នែក៖ វត្តមានថ្ងៃនេះ បញ្ជីផ្ទាល់ ការអនុម័តដោយចុចតែម្តង ប្រវត្តិបុគ្គលិក និងការជូនដំណឹង (សំណើថ្មី សេចក្តីសង្ខេបពេលព្រឹក មកយឺត និងអវត្តមាន ការស្កេនដែលត្រូវបានបដិសេធ)។',
-  'No company': 'គ្មានក្រុមហ៊ុន',
-  'This account does not belong to the company. Ask the administrator.': 'គណនីនេះមិនមែនជារបស់ក្រុមហ៊ុនទេ។ សូមសួរអ្នកគ្រប់គ្រង។',
-  'Internal code. Staff do not need it to sign in.': 'លេខកូដផ្ទៃក្នុង។ បុគ្គលិកមិនចាំបាច់ប្រើវាដើម្បីចូលគណនីទេ។',
   'Send attendance': 'បញ្ជូនវត្តមាន',
   'Read data': 'អានទិន្នន័យ',
   'Permissions': 'សិទ្ធិ',
@@ -53,10 +40,6 @@ export default {
   'Top level': 'កម្រិតខ្ពស់',
   'Top-level positions': 'តួនាទីកម្រិតខ្ពស់',
   'Position level saved': 'បានរក្សាទុកកម្រិតតួនាទី',
-  'Top level: leave goes to the top-level approvers. Click to make it Staff.': 'កម្រិតខ្ពស់៖ ច្បាប់ត្រូវផ្ញើទៅអ្នកអនុម័តកម្រិតខ្ពស់។ ចុចដើម្បីប្តូរជាកម្រិតបុគ្គលិក។',
-  'Staff level: leave goes to the department approvers. Click to make it Top level.': 'កម្រិតបុគ្គលិក៖ ច្បាប់ត្រូវផ្ញើទៅអ្នកអនុម័តនាយកដ្ឋាន។ ចុចដើម្បីប្តូរជាកម្រិតខ្ពស់។',
-  'Leave of everyone in a Top-level position goes to these approvers, not to the department approvers. Set the level in Positions above.':
-    'ច្បាប់របស់អ្នកដែលមានតួនាទីកម្រិតខ្ពស់ត្រូវផ្ញើទៅអ្នកអនុម័តទាំងនេះ មិនមែនទៅអ្នកអនុម័តនាយកដ្ឋានទេ។ កំណត់កម្រិតនៅក្នុង តួនាទី ខាងលើ។',
   'No scan needed': 'មិនចាំបាច់ស្កេន',
   'As top management, your attendance is recorded automatically on working days. Leave, payslips and approvals work as usual.':
     'ក្នុងនាមជាថ្នាក់ដឹកនាំកំពូល វត្តមានរបស់អ្នកត្រូវបានកត់ត្រាដោយស្វ័យប្រវត្តិនៅថ្ងៃធ្វើការ។ ច្បាប់ ប័ណ្ណប្រាក់ខែ និងការអនុម័ត ដំណើរការដូចធម្មតា។',
