@@ -170,7 +170,11 @@ export function payslipsPdf(run: RunInfo, lines: PayLine[], companyName: string)
 
       const earnings: [string, number][] = [[`Basic salary`, l.salary]];
       if (l.absenceDeduction) earnings.push([`Unpaid days (${l.unpaidDays} x ${m(l.dailyRate)})`, -l.absenceDeduction]);
-      if (l.lateDeduction) earnings.push(['Late / early leave', -l.lateDeduction]);
+      if (l.lateDeduction) {
+        const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
+        // Months locked before this rule have no lateDaysCut.
+        earnings.push([l.lateDaysCut ? `${l.lateChargeable > l.late.times ? 'Late / left early' : 'Late'} ${days(l.lateChargeable)}: ${days(l.lateDaysCut)} cut` : 'Late / early leave', -l.lateDeduction]);
+      }
       if (l.otPay) earnings.push(['Overtime', l.otPay]);
       for (const e of l.earnings) earnings.push([e.tax === 'exempt' ? `${e.name} (tax-free)` : e.name, e.amount]);
       table('EARNINGS', earnings, ['Gross pay', l.gross]);

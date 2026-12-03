@@ -3,10 +3,13 @@ import { api } from '../lib/api';
 import { dateTime } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Icon } from '../components/Icon';
-import { Alert, Badge, Empty, ErrorText, Loading, Modal, Switch, useAction, useConfirm, useLoad, useToast } from '../components/ui';
+import { Alert, Badge, Empty, ErrorText, Field, Loading, Modal, Switch, useAction, useConfirm, useLoad, useToast } from '../components/ui';
 
 type GroupEvent = 'check_in' | 'check_out' | 'leave' | 'correction';
+type GroupKind = 'check_in' | 'check_out' | 'leave_staff' | 'leave_manager' | 'correction';
+interface Topic { id: string; name: string | null; general: boolean; gets: GroupKind[] }
 interface Group {
+  topics: Topic[];
   id: string; title: string | null; events: GroupEvent[]; lang: 'km' | 'en' | 'both'; branchId: string | null; branchName: string | null;
   active: boolean; statusNote: string | null; createdAt: string;
 }
@@ -17,6 +20,14 @@ const EVENTS: { key: GroupEvent; label: string; hint: string }[] = [
   { key: 'check_out', label: t('Check-outs'), hint: t('Who checked out, early leave and overtime') },
   { key: 'leave', label: t('Leave requests'), hint: t('New requests, with a button to review them') },
   { key: 'correction', label: t('Fix-scan requests'), hint: t('“Forgot to scan” requests from staff') },
+];
+
+const KINDS: { key: GroupKind; label: string }[] = [
+  { key: 'check_in', label: t('Check-ins') },
+  { key: 'check_out', label: t('Check-outs') },
+  { key: 'leave_staff', label: t('Leave: staff') },
+  { key: 'leave_manager', label: t('Leave: managers') },
+  { key: 'correction', label: t('Fix-scan requests') },
 ];
 
 /**
@@ -120,6 +131,7 @@ export function TelegramGroupsCard() {
                 </select>
               </label>
             </div>
+            <TopicsPart group={g} botUsername={data.botUsername} onChanged={setData} />
           </div>
         ))}
       </div>
@@ -145,5 +157,130 @@ export function TelegramGroupsCard() {
         </Modal>
       )}
     </div>
+  );
+}
+
+/** Groups with Topics: names and what each topic gets. Names and new topics are changed in Telegram too. */
+function TopicsPart({ group, botUsername, onChanged }: { group: Group; botUsername: string | null; onChanged: (s: State) => void }) {
+  const [open, setOpen] = useState(group.topics.length > 1);
+  const [adding, setAdding] = useState(false);
+  const toast = useToast();
+
+  // Topics made, renamed or assigned in Telegram show up here soon after.
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setInterval(async () => {
+      if (document.hidden) return;
+      const s = await api<State>('/telegram-groups').catch(() => null);
+      const now = s?.groups.find((x) => x.id === group.id);
+      if (s && now && JSON.stringify([now.topics, now.events]) !== JSON.stringify([group.topics, group.events])) onChanged(s);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [open, group]);
+
+  if (!open) return <div><button className="btn sm" onClick={() => setOpen(true)}>{t('Topics in this group')}</button></div>;
+  const command = `/topic${botUsername ? `@${botUsername}` : ''}`;
+  return (
+    <div className="stack" style={{ gap: 14, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+      <div className="row wrap" style={{ gap: 10, justifyContent: 'space-between' }}>
+        <b>{t('Topics in this group')}</b>
+        <button className="btn sm primary" disabled={!group.active} onClick={() => setAdding(true)}><Icon name="plus" size={16} /> {t('Add topic')}</button>
+      </div>
+      <span className="muted small">{t('Click a message to send it to that topic. To rename or add topics, the bot must be an admin of the group with “Manage Topics” on.')}</span>
+      {group.topics.map((x) => <TopicRow key={x.id} group={group} topic={x} onChanged={onChanged} />)}
+      <div className="row wrap muted small" style={{ gap: 8 }}>
+        <span>{t('A topic made in Telegram is missing here? Send this inside it (admins only):')}</span>
+        <code className="code-box" style={{ margin: 0, overflowWrap: 'anywhere' }}>{command}</code>
+        <button className="btn sm" onClick={() => { navigator.clipboard?.writeText(command); toast(t('Copied')); }}>{t('Copy')}</button>
+      </div>
+      {adding && <AddTopic group={group} onClose={() => setAdding(false)} onAdded={(s) => { setAdding(false); onChanged(s); }} />}
+    </div>
+  );
+}
+
+function TopicRow({ group, topic, onChanged }: { group: Group; topic: Topic; onChanged: (s: State) => void }) {
+  const [name, setName] = useState(topic.name ?? '');
+  const { busy, error, run } = useAction();
+  const confirm = useConfirm();
+  useEffect(() => setName(topic.name ?? ''), [topic.name]);
+  const url = `/telegram-groups/${group.id}/topics/${topic.id}`;
+  const label = topic.name ?? t('Topic');
+
+  async function put(body: object) {
+    const s = await run(() => api<State>(url, { method: 'PUT', body }), t('Saved'));
+    if (s) onChanged(s);
+  }
+
+  return (
+    <div className="stack" style={{ gap: 8, borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+      <form className="row wrap" style={{ gap: 8 }} onSubmit={(e) => { e.preventDefault(); if (name.trim() && name.trim() !== topic.name) put({ name: name.trim() }); }}>
+        <input className="input" style={{ flex: '1 1 200px' }} aria-label={t('Topic name')} placeholder={t('Topic name')} maxLength={128} value={name} onChange={(e) => setName(e.target.value)} />
+        <button className="btn sm" disabled={busy || !group.active || !name.trim() || name.trim() === topic.name}>{t('Save name')}</button>
+        <button type="button" className="btn sm" disabled={busy || !group.active} onClick={() => run(() => api(`/telegram-groups/${group.id}/test`, { body: { topicId: topic.id } }), t('Test message sent'))}>{t('Send a test')}</button>
+        {!topic.general && <button type="button" className="btn sm danger" disabled={busy} onClick={async () => {
+          if ((await confirm({ title: t('Remove {name}?', { name: label }), message: t('The topic is closed in Telegram and its old messages stay. New messages go to General.'), confirm: t('Remove'), danger: true })) === false) return;
+          const s = await run(() => api<State>(url, { method: 'DELETE' }), t('Topic removed'));
+          if (s) onChanged(s);
+        }}>{t('Remove')}</button>}
+      </form>
+      <div className="chips">
+        {KINDS.map((k) => {
+          const on = topic.gets.includes(k.key);
+          // Clicking again in its own topic sends it back to General; to stop it, use the switch above.
+          const back = group.topics.find((x) => x.general);
+          return (
+            <button type="button" key={k.key} aria-pressed={on} className={`chip${on ? ' on' : ''}`} disabled={busy}
+              title={on && topic.general ? t('To stop these messages, use the switches above.') : undefined}
+              onClick={async () => {
+                if (!on) return put({ take: k.key });
+                if (topic.general || !back) return;
+                const s = await run(() => api<State>(`/telegram-groups/${group.id}/topics/${back.id}`, { method: 'PUT', body: { take: k.key } }), t('Saved'));
+                if (s) onChanged(s);
+              }}>{k.label}</button>
+          );
+        })}
+      </div>
+      <ErrorText error={error} />
+    </div>
+  );
+}
+
+function AddTopic({ group, onClose, onAdded }: { group: Group; onClose: () => void; onAdded: (s: State) => void }) {
+  const [name, setName] = useState('');
+  const [gets, setGets] = useState<GroupKind[]>([]);
+  const [missing, setMissing] = useState(false);
+  const { busy, error, run } = useAction();
+
+  async function save() {
+    if (!name.trim()) return setMissing(true);
+    const s = await run(() => api<State>(`/telegram-groups/${group.id}/topics`, { body: { name: name.trim(), gets } }), t('Topic created in Telegram'));
+    if (s) onAdded(s);
+  }
+
+  return (
+    <Modal title={t('Add topic')} onClose={onClose} footer={
+      <>
+        <button className="btn" onClick={onClose}>{t('Cancel')}</button>
+        <button className="btn primary" disabled={busy} onClick={save}>{busy ? t('Saving…') : t('Create in Telegram')}</button>
+      </>
+    }>
+      <div className="stack">
+        <Field label={t('Topic name')} htmlFor="topic-name">
+          <input id="topic-name" className="input" maxLength={128} autoFocus value={name} onChange={(e) => { setName(e.target.value); setMissing(false); }} />
+        </Field>
+        {missing && <Alert tone="bad">{t('Enter a name.')}</Alert>}
+        <div className="field">
+          <span className="label">{t('What it gets')}</span>
+          <div className="chips">
+            {KINDS.map((k) => (
+              <button type="button" key={k.key} aria-pressed={gets.includes(k.key)} className={`chip${gets.includes(k.key) ? ' on' : ''}`}
+                onClick={() => setGets(gets.includes(k.key) ? gets.filter((x) => x !== k.key) : [...gets, k.key])}>{k.label}</button>
+            ))}
+          </div>
+          <span className="faint small">{t('Each kind of message goes to one topic. Choosing it here moves it.')}</span>
+        </div>
+        <ErrorText error={error} />
+      </div>
+    </Modal>
   );
 }

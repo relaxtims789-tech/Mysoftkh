@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Put, Query, 
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
-import { ADMIN_ROLES, AuthUser, clientIp, CurrentUser, requireCompany, Roles, STAFF_ROLES } from '../../common/auth';
+import { ApiKeyRead, ADMIN_ROLES, AuthUser, clientIp, CurrentUser, requireCompany, Roles, STAFF_ROLES } from '../../common/auth';
 import { MAX_IMAGE_BYTES, UploadsService } from '../uploads/uploads.service';
 import {
   BranchDto, CreateCompanyDto, HolidayDto, NamedDto, ScheduleDto, UpdateBranchDto, UpdateCompanyDto, UpdateRulesDto, UpdateScheduleDto,
@@ -33,6 +33,7 @@ export class CompaniesController {
   }
 
   @Get('current')
+  @ApiKeyRead()
   @Roles(...STAFF_ROLES)
   @ApiOperation({ summary: 'The company the caller works in.' })
   current(@CurrentUser() u: AuthUser) {
@@ -51,7 +52,7 @@ export class CompaniesController {
   @UseInterceptors(imageUpload)
   @ApiOperation({ summary: 'Upload the company logo (PNG/JPEG/WebP, max 2 MB). Printed on QR posters.' })
   async logo(@UploadedFile() file: Express.Multer.File, @CurrentUser() u: AuthUser, @Req() req: Request) {
-    const url = this.uploads.saveImage(file, 'logo');
+    const url = await this.uploads.saveImage(file, 'logo');
     const old = await this.org.setLogo(requireCompany(u), url, u, clientIp(req));
     this.uploads.remove(old);
     return { logo: url };
@@ -98,6 +99,7 @@ export class BranchesController {
   constructor(private readonly org: OrganizationService) {}
 
   @Get()
+  @ApiKeyRead()
   @Roles(...STAFF_ROLES)
   list(@CurrentUser() u: AuthUser) {
     return this.org.listBranches(requireCompany(u));
@@ -111,6 +113,7 @@ export class BranchesController {
   }
 
   @Get(':id')
+  @ApiKeyRead()
   @Roles(...STAFF_ROLES)
   get(@Param('id', uuid) id: string, @CurrentUser() u: AuthUser) {
     return this.org.getBranch(requireCompany(u), id);
@@ -138,6 +141,7 @@ function namedController(table: 'departments' | 'positions', tag: string) {
     constructor(readonly org: OrganizationService) {}
 
     @Get()
+    @ApiKeyRead()
     @Roles(...STAFF_ROLES)
     list(@CurrentUser() u: AuthUser) {
       return this.org.listNamed(table, requireCompany(u));
@@ -175,6 +179,7 @@ export class SchedulesController {
   constructor(private readonly org: OrganizationService) {}
 
   @Get()
+  @ApiKeyRead()
   @Roles(...STAFF_ROLES)
   list(@CurrentUser() u: AuthUser) {
     return this.org.listSchedules(requireCompany(u));
@@ -201,6 +206,7 @@ export class HolidaysController {
   constructor(private readonly org: OrganizationService) {}
 
   @Get()
+  @ApiKeyRead()
   list(@CurrentUser() u: AuthUser, @Query('year') year?: string) {
     const y = Number(year);
     return this.org.listHolidays(requireCompany(u), Number.isInteger(y) && y > 1900 && y < 3000 ? y : undefined);

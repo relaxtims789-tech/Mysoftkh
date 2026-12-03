@@ -105,7 +105,7 @@ Failure codes (nothing is recorded; all except `CONFIRM_EARLY_CHECKOUT` are writ
 ## Integrations: other attendance sources
 
 ZKTeco fingerprint/face terminals (via a small bridge, e.g. reading the ADMS push or the SDK), face-recognition systems and
-HR imports push punches with a company API key (**Settings → Integrations**):
+HR imports push punches with a company API key that has the **Send attendance** permission (**Settings → Integrations**):
 
 ```http
 POST /api/integrations/punches
@@ -121,6 +121,40 @@ x-api-key: qra_…
 - Status (late, early leave, overtime) is calculated with the employee's schedule exactly like a QR scan.
 - Response: `{ received, created, results: [{ externalId, result: created|duplicate|unknown_employee|invalid, type?, status? }] }`
   in the order sent.
+- Limits: up to 1,000 punches per request and 120 requests per minute.
+- A numeric `employeeCode` also matches an employee whose numeric Employee ID differs only by leading zeros ("16" = "016"),
+  when exactly one employee matches; an exact match always wins.
+- For ZKTeco machines, use the ready bridge in `tools/zkteco-bridge` (README.md there).
+
+## Integrations: reading data (payroll, accounting, ERP)
+
+An API key with the **Read data** permission (tick it when creating the key in **Settings → Integrations**) can call these
+read-only endpoints with `x-api-key: qra_…` instead of signing in. The key sees the whole company like HR, can only use
+`GET`, and is refused (401) on every other endpoint and on anything that changes data. Revoking the key stops it at once.
+The API reference at **`/api/docs`** marks these endpoints with the `api-key` lock and has "Try it out" buttons;
+the machine-readable spec is at `/api/docs/openapi.json`.
+
+| Data | Endpoint |
+|---|---|
+| Company | `GET /api/companies/current` |
+| Employees | `GET /api/employees?search&departmentId&branchId&status&page`, `GET /api/employees/{id}` |
+| Branches, departments, positions | `GET /api/branches`, `GET /api/branches/{id}`, `GET /api/departments`, `GET /api/positions` |
+| Work schedules, holidays | `GET /api/schedules`, `GET /api/holidays?year=2026` |
+| Live attendance (one row per employee for a day) | `GET /api/attendance/live?date=2026-11-13` |
+| Raw attendance records (every scan / punch) | `GET /api/attendance/records?from=2026-11-01&to=2026-11-30` |
+| Leave, scan corrections, overtime | `GET /api/leave`, `GET /api/corrections`, `GET /api/overtime?from=…&to=…` |
+| Reports (JSON) | `GET /api/reports/{type}?month=2026-11` or `?from=…&to=…` or `?date=…` |
+| Reports as files | `GET /api/reports/export?type=monthly&month=2026-11&format=csv` (`csv`, `xlsx`, `pdf`) |
+
+Report types: `daily`, `monthly`, `employee`, `department`, `branch`, `late`, `absent`, `early-leave`, `overtime`,
+`overtime-pay`, `leave`, `exceptions`. Payroll, staff accounts, settings and the audit log are not readable with a key.
+
+```bash
+curl -H "x-api-key: qra_YOUR_KEY" "https://attendance.mysoftkh.com/api/reports/export?type=monthly&month=2026-11&format=csv" -o monthly.csv
+```
+
+Use one key per system, give it only the permissions it needs, and keep it on the other system's server (never in a web
+page or phone app).
 
 ## Endpoint overview
 

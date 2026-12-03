@@ -20,7 +20,7 @@ export function QrPrint() {
     <div>
       <style>{`@media print { @page { size: ${size === 'a4' ? 'A4 portrait' : '100mm 150mm'}; margin: 0; } }`}</style>
       <div className="print-toolbar no-print">
-        <Link to="/admin/qr" className="btn sm"><Icon name="left" size={14} /> {t('QR codes')}</Link>
+        <Link to="/admin/settings?tab=qr" className="btn sm"><Icon name="left" size={14} /> {t('QR codes')}</Link>
         <div className="chips" style={{ marginLeft: 8 }}>
           <button className={`chip${size === 'a4' ? ' on' : ''}`} onClick={() => setSize('a4')}>{t('A4 poster')}</button>
           <button className={`chip${size === 'stand' ? ' on' : ''}`} onClick={() => setSize('stand')}>{t('Stand 10×15 cm')}</button>

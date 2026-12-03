@@ -9,6 +9,7 @@ import { Db } from '../../database/db.service';
 import { AuditService } from '../audit/audit.service';
 import { groupMessages } from '../core/telegram-messages';
 import { BotKind, GROUP_EVENTS, GroupEvent, TelegramService } from '../core/telegram.service';
+import { NewTopicDto, TelegramTopicsService, TopicDto } from './telegram-topics';
 
 const GROUP_CHATS = ['group', 'supergroup'];
 const CODE_MINUTES = 30;
@@ -20,6 +21,10 @@ class GroupDto {
   @ApiPropertyOptional({ description: 'Only this branch; null = every branch', nullable: true })
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsUUID() branchId?: string | null;
   @IsOptional() @IsBoolean() active?: boolean;
+}
+
+class TestDto {
+  @ApiPropertyOptional({ description: 'Send the test to this topic' }) @IsOptional() @IsUUID() topicId?: string;
 }
 
 const mapGroup = (g: any) => ({
@@ -34,7 +39,8 @@ const mapGroup = (g: any) => ({
  */
 @Injectable()
 export class TelegramGroupsService {
-  constructor(private readonly db: Db, private readonly tg: TelegramService, private readonly audit: AuditService) {}
+  constructor(private readonly db: Db, private readonly tg: TelegramService, private readonly audit: AuditService,
+    private readonly topics: TelegramTopicsService) {}
 
   /** The bot that joins groups: the admin bot when it is set up, otherwise the staff bot. */
   async groupBot(): Promise<{ bot: BotKind; username: string } | null> {
@@ -55,7 +61,8 @@ export class TelegramGroupsService {
         [companyId],
       ),
     ]);
-    return { available: !!bot, botUsername: bot?.username ?? null, groups: rows.map(mapGroup) };
+    const topics = await this.topics.listFor(rows);
+    return { available: !!bot, botUsername: bot?.username ?? null, groups: rows.map((g) => ({ ...mapGroup(g), topics: topics.get(g.id) ?? [] })) };
   }
 
   async connectLink(user: AuthUser, ip: string) {
@@ -99,12 +106,30 @@ export class TelegramGroupsService {
     return this.list(user);
   }
 
-  async test(user: AuthUser, id: string) {
+  async test(user: AuthUser, id: string, topicId?: string) {
     const g = await this.own(user, id);
     const c = await this.db.one('SELECT name FROM companies WHERE id = $1', [g.company_id]);
-    const r = await this.tg.sendGroup(g, groupMessages.test(c.name));
+    const t = topicId ? await this.topics.own(user, id, topicId) : null;
+    const gets = t ? (await this.topics.listFor([g])).get(id)!.find((x) => x.id === topicId)?.gets ?? [] : [];
+    const r = await this.tg.sendGroup(g, t ? groupMessages.testTopic(c.name, gets) : groupMessages.test(c.name), undefined, t?.thread_id ?? 0);
     if (!r?.ok) throw badRequest(`Telegram said: ${r?.description ?? 'no answer'}. Is the bot still in the group?`, 'TELEGRAM_FAILED');
+    if (r.fellBack) throw badRequest('This topic is closed or deleted in Telegram. The message went to General.', 'TOPIC_UNUSABLE');
     return { ok: true };
+  }
+
+  async createTopic(user: AuthUser, id: string, dto: NewTopicDto, ip: string) {
+    await this.topics.create(user, await this.own(user, id), dto, ip);
+    return this.list(user);
+  }
+
+  async updateTopic(user: AuthUser, id: string, topicId: string, dto: TopicDto, ip: string) {
+    await this.topics.update(user, id, topicId, dto, ip);
+    return this.list(user);
+  }
+
+  async removeTopic(user: AuthUser, id: string, topicId: string, ip: string) {
+    await this.topics.remove(user, id, topicId, ip);
+    return this.list(user);
   }
 
   async remove(user: AuthUser, id: string, ip: string) {
@@ -131,6 +156,8 @@ export class TelegramGroupsService {
       await this.db.query('UPDATE telegram_groups SET chat_id = $2 WHERE chat_id = $1 AND bot = $3', [msg.chat.id, msg.migrate_to_chat_id, bot]);
       return true;
     }
+    await this.topics.observe(bot, msg);
+    if (await this.topics.command(bot, msg)) return true;
     const m = /^\/(?:start|connect)(?:@\w+)?\s+([A-Za-z0-9_-]{8,64})\s*$/.exec(typeof msg.text === 'string' ? msg.text.trim() : '');
     if (!m) return true; // other group messages are none of our business
     const t = await this.db.maybeOne('DELETE FROM telegram_group_tokens WHERE token_hash = $1 RETURNING company_id, user_id, expires_at', [sha256(m[1])]);
@@ -148,6 +175,7 @@ export class TelegramGroupsService {
        RETURNING *`,
       [t.company_id, msg.chat.id, msg.chat.title ?? null, bot, t.user_id],
     );
+    await this.topics.addGeneral(g.id);
     const c = await this.db.one('SELECT name FROM companies WHERE id = $1', [t.company_id]);
     await this.tg.sendGroup({ ...g, lang: 'both' }, groupMessages.connected(c.name, g.events));
     await this.audit.log({ companyId: t.company_id, userId: t.user_id, action: 'connect', module: 'telegram_groups', recordId: g.id, newValue: { title: g.title }, ip: 'telegram' });
@@ -182,8 +210,26 @@ export class TelegramGroupsController {
 
   @Post(':id/test')
   @HttpCode(200)
-  test(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() u: AuthUser) {
-    return this.groups.test(u, id);
+  test(@Param('id', ParseUUIDPipe) id: string, @Body() dto: TestDto, @CurrentUser() u: AuthUser) {
+    return this.groups.test(u, id, dto?.topicId);
+  }
+
+  @Post(':id/topics')
+  @ApiOperation({ summary: 'Creates a topic in the Telegram group (the bot needs the "Manage Topics" admin right).' })
+  createTopic(@Param('id', ParseUUIDPipe) id: string, @Body() dto: NewTopicDto, @CurrentUser() u: AuthUser, @Req() req: Request) {
+    return this.groups.createTopic(u, id, dto, clientIp(req));
+  }
+
+  @Put(':id/topics/:topicId')
+  @ApiOperation({ summary: 'Renames a topic (in Telegram too), or sends one kind of message to it.' })
+  updateTopic(@Param('id', ParseUUIDPipe) id: string, @Param('topicId', ParseUUIDPipe) topicId: string, @Body() dto: TopicDto, @CurrentUser() u: AuthUser, @Req() req: Request) {
+    return this.groups.updateTopic(u, id, topicId, dto, clientIp(req));
+  }
+
+  @Delete(':id/topics/:topicId')
+  @ApiOperation({ summary: 'Closes a topic in Telegram (its messages stay there) and takes it off the list.' })
+  removeTopic(@Param('id', ParseUUIDPipe) id: string, @Param('topicId', ParseUUIDPipe) topicId: string, @CurrentUser() u: AuthUser, @Req() req: Request) {
+    return this.groups.removeTopic(u, id, topicId, clientIp(req));
   }
 
   @Delete(':id')

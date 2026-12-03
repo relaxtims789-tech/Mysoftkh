@@ -69,6 +69,16 @@ export const config = {
   /** Optional first super admin, created by `npm run migrate` when no super admin exists yet. */
   superAdminEmail: env('SUPERADMIN_EMAIL'),
   superAdminPassword: env('SUPERADMIN_PASSWORD'),
+  /** Running as a serverless function (no long-lived process, read-only disk): background jobs run from a cron job. */
+  serverless: !!env('VERCEL'),
+  /** Vercel Blob store token: logos and photos go to Blob instead of the local disk. */
+  blobToken: env('BLOB_READ_WRITE_TOKEN'),
+  /** KOOMPI Cloud storage bucket (KSTORAGE_*): logos and photos go there instead of the local disk. */
+  kstorage: env('KSTORAGE_URL') && env('KSTORAGE_API_KEY')
+    ? { url: (env('KSTORAGE_URL') as string).replace(/\/+$/, ''), key: env('KSTORAGE_API_KEY') as string, bucket: env('KSTORAGE_BUCKET') }
+    : null,
+  /** Secret the cron job sends as "Authorization: Bearer <CRON_SECRET>" to /api/cron/tick. */
+  cronSecret: env('CRON_SECRET'),
   /** Requests per minute per IP for the whole API (log-in and scan have tighter limits). */
   rateLimitPerMinute: int('RATE_LIMIT_PER_MINUTE', 300),
   /**

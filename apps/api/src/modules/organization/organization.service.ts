@@ -11,6 +11,7 @@ import {
   BranchDto, CreateCompanyDto, HolidayDto, NamedDto, ScheduleDto, UpdateBranchDto, UpdateCompanyDto, UpdateRulesDto, UpdateScheduleDto,
 } from './organization.dto';
 import { PASSWORD_RULE, PASSWORD_RULE_TEXT } from '../auth/auth.dto';
+import { PunchTimes } from '../../domain/punch-rules';
 
 const hhmm = (t: string | null) => (t ? t.slice(0, 5) : null);
 
@@ -19,6 +20,7 @@ export function mapSchedule(r: any) {
     id: r.id, name: r.name, startTime: hhmm(r.start_time), endTime: hhmm(r.end_time), lunchStart: hhmm(r.lunch_start),
     lunchEnd: hhmm(r.lunch_end), lateAfterMinutes: r.late_after_minutes, graceMinutes: r.grace_minutes,
     workDays: (r.work_days || []).map(Number), isDefault: r.is_default, status: r.status, employeeCount: r.employee_count ?? undefined,
+    checkInFrom: hhmm(r.check_in_from), checkInTo: hhmm(r.check_in_to), checkOutFrom: hhmm(r.check_out_from), checkOutTo: hhmm(r.check_out_to),
   };
 }
 
@@ -34,6 +36,7 @@ const RULE_COLUMNS: Record<keyof UpdateRulesDto, string> = {
   deviceApprovalMode: 'device_approval_mode', allowOvertime: 'allow_overtime', overtimeMinMinutes: 'overtime_min_minutes',
   geofenceRadius: 'geofence_radius', maxGpsAccuracy: 'max_gps_accuracy', minScanIntervalSeconds: 'min_scan_interval_seconds',
   restrictToHomeBranch: 'restrict_to_home_branch', allowEmployeeCorrections: 'allow_employee_corrections', allowButtonCheckin: 'allow_button_checkin',
+  oneCheckOut: 'one_check_out', annualNoticeDays: 'annual_notice_days', annualWholeDays: 'annual_whole_days',
 };
 
 @Injectable()
@@ -215,7 +218,7 @@ export class OrganizationService {
   async listNamed(table: 'departments' | 'positions', companyId: string) {
     const fk = table === 'departments' ? 'department_id' : 'position_id';
     return this.db.query(
-      `SELECT t.id, t.name, t.status, (SELECT count(*) FROM employees e WHERE e.${fk} = t.id AND e.status = 'active')::int AS "employeeCount"
+      `SELECT t.id, t.name, t.status${table === 'positions' ? ', t.level' : ', t.min_staff_at_work AS "minStaffAtWork"'}, (SELECT count(*) FROM employees e WHERE e.${fk} = t.id AND e.status = 'active')::int AS "employeeCount"
          FROM ${table} t WHERE t.company_id = $1 ORDER BY t.status, t.name`,
       [companyId],
     );
@@ -257,12 +260,17 @@ export class OrganizationService {
     return rows.map(mapSchedule);
   }
 
-  private checkSchedule(s: { startTime: string; endTime: string; lunchStart?: string | null; lunchEnd?: string | null }) {
+  private checkSchedule(s: { startTime: string; endTime: string; lunchStart?: string | null; lunchEnd?: string | null } & PunchTimes) {
     if (s.endTime <= s.startTime) throw badRequest('End time must be after start time (overnight shifts are not supported yet).', 'BAD_SCHEDULE');
     if (!!s.lunchStart !== !!s.lunchEnd) throw badRequest('Set both lunch start and lunch end, or neither.', 'BAD_SCHEDULE');
     if (s.lunchStart && s.lunchEnd && (s.lunchEnd <= s.lunchStart || s.lunchStart < s.startTime || s.lunchEnd > s.endTime)) {
       throw badRequest('Lunch must be inside working hours.', 'BAD_SCHEDULE');
     }
+    // Otherwise nobody could check in or out at the normal time.
+    if (s.checkInFrom && s.checkInFrom > s.startTime) throw badRequest('Check-in must open before work starts.', 'BAD_SCHEDULE');
+    if (s.checkInTo && s.checkInTo < s.startTime) throw badRequest('Check-in must close after work starts.', 'BAD_SCHEDULE');
+    if (s.checkOutFrom && s.checkOutFrom > s.endTime) throw badRequest('Check-out must open before work ends.', 'BAD_SCHEDULE');
+    if (s.checkOutTo && s.checkOutTo < s.endTime) throw badRequest('Check-out must close after work ends.', 'BAD_SCHEDULE');
   }
 
   async saveSchedule(companyId: string, id: string | null, dto: ScheduleDto | UpdateScheduleDto, actor: AuthUser, ip: string) {
@@ -279,20 +287,27 @@ export class OrganizationService {
       workDays: [...new Set(dto.workDays ?? before!.workDays)].sort(),
       isDefault: dto.isDefault ?? before?.isDefault ?? false,
       status: dto.status ?? before?.status ?? 'active',
+      checkInFrom: dto.checkInFrom !== undefined ? dto.checkInFrom || null : before?.checkInFrom ?? null,
+      checkInTo: dto.checkInTo !== undefined ? dto.checkInTo || null : before?.checkInTo ?? null,
+      checkOutFrom: dto.checkOutFrom !== undefined ? dto.checkOutFrom || null : before?.checkOutFrom ?? null,
+      checkOutTo: dto.checkOutTo !== undefined ? dto.checkOutTo || null : before?.checkOutTo ?? null,
     };
     this.checkSchedule(next);
     return this.db.tx(async (tx) => {
       if (next.isDefault) await tx.query('UPDATE work_schedules SET is_default = false WHERE company_id = $1 AND is_default AND id IS DISTINCT FROM $2', [companyId, id]);
-      const params = [companyId, next.name, next.startTime, next.endTime, next.lunchStart, next.lunchEnd, next.lateAfterMinutes, next.graceMinutes, next.workDays, next.isDefault, next.status];
+      const params = [companyId, next.name, next.startTime, next.endTime, next.lunchStart, next.lunchEnd, next.lateAfterMinutes, next.graceMinutes, next.workDays, next.isDefault, next.status,
+        next.checkInFrom, next.checkInTo, next.checkOutFrom, next.checkOutTo];
       const r = id
         ? await tx.one(
             `UPDATE work_schedules SET name = $2, start_time = $3, end_time = $4, lunch_start = $5, lunch_end = $6, late_after_minutes = $7,
-                    grace_minutes = $8, work_days = $9, is_default = $10, status = $11 WHERE company_id = $1 AND id = $12 RETURNING *`,
+                    grace_minutes = $8, work_days = $9, is_default = $10, status = $11,
+                    check_in_from = $12, check_in_to = $13, check_out_from = $14, check_out_to = $15 WHERE company_id = $1 AND id = $16 RETURNING *`,
             [...params, id],
           )
         : await tx.one(
-            `INSERT INTO work_schedules (company_id, name, start_time, end_time, lunch_start, lunch_end, late_after_minutes, grace_minutes, work_days, is_default, status)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
+            `INSERT INTO work_schedules (company_id, name, start_time, end_time, lunch_start, lunch_end, late_after_minutes, grace_minutes, work_days, is_default, status,
+                                         check_in_from, check_in_to, check_out_from, check_out_to)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
             params,
           );
       const d = before ? diff(before, next) : { old: null, new: next };

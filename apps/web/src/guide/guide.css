@@ -1,0 +1,23 @@
+/* The user guide: topics on the left, steps on the right; on a phone one at a time. */
+.modal-body:has(> .guide) { padding: 0; overflow: hidden; display: flex; min-height: 0; }
+.guide { display: grid; grid-template-columns: 230px minmax(0, 1fr); width: 100%; height: min(560px, calc(100vh - 110px)); }
+.guide-list { border-right: 1px solid var(--border); padding: 12px; overflow-y: auto; }
+.guide-group { font-size: 12px; font-weight: 650; color: var(--text-3); padding: 12px 8px 4px; }
+.guide-item { display: block; width: 100%; text-align: left; border: 0; background: none; border-radius: 8px; padding: 8px; cursor: pointer; color: var(--text-2); font-weight: 550; }
+.guide-item:hover { background: var(--surface-3); color: var(--text); }
+.guide-item[aria-current='true'] { background: var(--primary-soft); color: var(--primary); }
+.guide-body { padding: 18px 20px; overflow-y: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.guide-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; font-size: 14.5px; line-height: 1.6; }
+.guide-steps li { display: flex; gap: 10px; align-items: flex-start; }
+.guide-steps .n { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--primary-soft); color: var(--primary); font-size: 12.5px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.guide-body .alert { width: 100%; line-height: 1.6; }
+.guide-body > * { flex: none; }
+.guide-back { display: none; }
+@media (max-width: 640px) {
+  .guide { grid-template-columns: minmax(0, 1fr); height: calc(92vh - 70px); }
+  .guide-list { display: none; border-right: 0; }
+  .guide.show-list .guide-list { display: block; }
+  .guide.show-list .guide-body { display: none; }
+  .guide-back { display: inline-flex; margin-left: -10px; }
+  .guide-item { padding: 11px 8px; }
+}

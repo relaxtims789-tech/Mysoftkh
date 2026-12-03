@@ -1,10 +1,12 @@
-import { CanActivate, createParamDecorator, ExecutionContext, Injectable, SetMetadata } from '@nestjs/common';
+import { applyDecorators, CanActivate, createParamDecorator, ExecutionContext, Injectable, SetMetadata } from '@nestjs/common';
+import { ApiSecurity } from '@nestjs/swagger';
 import { Reflector } from '@nestjs/core';
 import * as jwt from 'jsonwebtoken';
 import type { Request } from 'express';
 import { config } from '../config';
 import { Db } from '../database/db.service';
 import { forbidden, unauthorized } from './errors';
+import { sha256 } from './crypto';
 import { billingStatus, EXPIRED_ADMIN_MESSAGE, EXPIRED_STAFF_MESSAGE } from '../domain/billing';
 import { localParts } from '../domain/time';
 
@@ -16,6 +18,8 @@ export const ROLES: Role[] = ['super_admin', 'company_admin', 'hr', 'manager', '
 /** Roles that manage a whole company. */
 export const ADMIN_ROLES: Role[] = ['super_admin', 'company_admin', 'hr'];
 /** Roles that see other people's attendance (managers only for their departments). */
+/** Roles that may give roles to others. */
+export const SUPER_ADMIN_ROLES: Role[] = ['super_admin', 'company_admin'];
 export const STAFF_ROLES: Role[] = ['super_admin', 'company_admin', 'hr', 'manager'];
 
 /** The signed-in user, re-read from the database on every request so disabling an account takes effect at once. */
@@ -56,6 +60,14 @@ export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);
 /** Route stays usable while the user still has to change a temporary password. */
 export const AllowPendingPasswordChange = () => SetMetadata(ALLOW_PW_CHANGE, true);
 
+const API_KEY_READ = 'apiKeyRead';
+/**
+ * Read-only route that another system may also call with an API key that has the "read" permission
+ * (header x-api-key instead of a signed-in user). The key acts with HR visibility: the whole company, read-only.
+ */
+export const ApiKeyRead = () =>
+  applyDecorators(SetMetadata(API_KEY_READ, true), ApiSecurity('api-key'), ApiSecurity('bearer'));
+
 export const CurrentUser = createParamDecorator((_: unknown, ctx: ExecutionContext): AuthUser => ctx.switchToHttp().getRequest().user);
 
 export function clientIp(req: Request): string {
@@ -77,6 +89,15 @@ export class AuthGuard implements CanActivate {
     const req = ctx.switchToHttp().getRequest<Request & { user?: AuthUser }>();
     const header = req.headers.authorization || '';
     const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+    // Another system with a read API key (only on routes marked @ApiKeyRead, only GET).
+    const apiKey = req.headers['x-api-key'];
+    if (!token && typeof apiKey === 'string' && apiKey && this.reflector.getAllAndOverride<boolean>(API_KEY_READ, targets)) {
+      if (req.method !== 'GET') throw forbidden('API keys can only read here.', 'API_KEY_READ_ONLY');
+      req.user = await this.userForReadKey(apiKey);
+      const roles = this.reflector.getAllAndOverride<Role[]>(ROLES_KEY, targets);
+      if (roles && !roles.includes(req.user.role)) throw forbidden();
+      return true;
+    }
     if (!token) throw unauthorized();
     let payload: AccessTokenPayload;
     try {
@@ -140,6 +161,22 @@ export class AuthGuard implements CanActivate {
     const roles = this.reflector.getAllAndOverride<Role[]>(ROLES_KEY, targets);
     if (roles && !roles.includes(row.role)) throw forbidden();
     return true;
+  }
+
+  /** The identity a read API key acts as: HR-level, read-only, the key's company. */
+  private async userForReadKey(raw: string): Promise<AuthUser> {
+    const bad = () => unauthorized('Missing or invalid API key, or the key has no "Read data" permission.', 'BAD_API_KEY');
+    if (!raw.startsWith('qra_')) throw bad();
+    const k = await this.db.maybeOne(
+      `SELECT k.id, k.name, k.company_id,
+              coalesce(k.created_by, (SELECT u.id FROM users u WHERE u.company_id = k.company_id AND u.role = 'company_admin' ORDER BY u.created_at LIMIT 1)) AS acting_user
+         FROM integration_keys k JOIN companies c ON c.id = k.company_id
+        WHERE k.key_hash = $1 AND k.status = 'active' AND c.status = 'active' AND 'read' = ANY(k.scopes)`,
+      [sha256(raw)],
+    );
+    if (!k || !k.acting_user) throw bad();
+    await this.db.query('UPDATE integration_keys SET last_used_at = now() WHERE id = $1', [k.id]);
+    return { id: k.acting_user, role: 'hr', name: `API key: ${k.name}`, companyId: k.company_id, employeeId: null, departmentIds: null, mustChangePassword: false };
   }
 }
 

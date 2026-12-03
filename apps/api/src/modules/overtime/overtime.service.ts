@@ -4,7 +4,7 @@ import { AuthUser, requireEmployee } from '../../common/auth';
 import { badRequest, forbidden } from '../../common/errors';
 import { DaySummary } from '../../domain/daily-summary';
 import { DEFAULT_OT_POLICY, hourlyRate, OtDayPay, OtDayType, OtPolicy, otPayForDay, OtTotals, sumOt } from '../../domain/overtime-pay';
-import { localParts } from '../../domain/time';
+import { dateRange, isoWeekday, localParts } from '../../domain/time';
 import { AuditService, diff } from '../audit/audit.service';
 import { AttendanceSummaryService, SummaryEmployee } from '../attendance/summary.service';
 import { CompanyContextService } from '../core/company-context.service';
@@ -55,7 +55,7 @@ export interface OtFilter {
 export interface PolicyInput {
   requiresApproval?: boolean;
   currency?: string;
-  monthlyHours?: number;
+  hoursPerDay?: number;
   workDay?: { mode: 'multiplier' | 'fixed_hour'; value: number };
   dayOff?: { mode: 'multiplier' | 'fixed_hour' | 'fixed_day'; value: number; minHours?: number };
   holiday?: { mode: 'multiplier' | 'fixed_hour' | 'fixed_day'; value: number; minHours?: number };
@@ -81,13 +81,21 @@ export class OvertimeService {
     private readonly telegram: TelegramService,
   ) {}
 
+  /** The overtime rules. Hours per month = Payroll's days per month x hours per day. */
   async getPolicy(companyId: string, tx: Queryable = this.db): Promise<OtPolicy> {
-    const r = await tx.maybeOne('SELECT * FROM overtime_policies WHERE company_id = $1', [companyId]);
-    if (!r) return DEFAULT_OT_POLICY;
+    const [r, pay] = await Promise.all([
+      tx.maybeOne('SELECT * FROM overtime_policies WHERE company_id = $1', [companyId]),
+      tx.maybeOne('SELECT days_basis, fixed_days FROM payroll_settings WHERE company_id = $1', [companyId]),
+    ]);
+    const daysBasis: OtPolicy['daysBasis'] = pay?.days_basis === 'schedule' ? 'schedule' : 'fixed';
+    const daysPerMonth = pay ? Number(pay.fixed_days) : DEFAULT_OT_POLICY.daysPerMonth;
+    const hoursPerDay = r ? Number(r.hours_per_day) : DEFAULT_OT_POLICY.hoursPerDay;
+    const days = { hoursPerDay, daysBasis, daysPerMonth, monthlyHours: Math.round(daysPerMonth * hoursPerDay * 100) / 100 };
+    if (!r) return { ...DEFAULT_OT_POLICY, ...days };
     return {
       requiresApproval: r.requires_approval,
       currency: r.currency,
-      monthlyHours: Number(r.monthly_hours),
+      ...days,
       workDay: { mode: r.workday_mode, value: Number(r.workday_value), minHours: 0 },
       dayOff: { mode: r.dayoff_mode, value: Number(r.dayoff_value), minHours: Number(r.dayoff_min_hours) },
       holiday: { mode: r.holiday_mode, value: Number(r.holiday_value), minHours: Number(r.holiday_min_hours) },
@@ -99,19 +107,22 @@ export class OvertimeService {
     const next: OtPolicy = {
       requiresApproval: input.requiresApproval ?? before.requiresApproval,
       currency: input.currency ?? before.currency,
-      monthlyHours: input.monthlyHours ?? before.monthlyHours,
+      hoursPerDay: input.hoursPerDay ?? before.hoursPerDay,
+      daysBasis: before.daysBasis,
+      daysPerMonth: before.daysPerMonth,
+      monthlyHours: Math.round(before.daysPerMonth * (input.hoursPerDay ?? before.hoursPerDay) * 100) / 100,
       workDay: input.workDay ? { ...input.workDay, minHours: 0 } : before.workDay,
       dayOff: input.dayOff ? { ...input.dayOff, minHours: input.dayOff.minHours ?? before.dayOff.minHours } : before.dayOff,
       holiday: input.holiday ? { ...input.holiday, minHours: input.holiday.minHours ?? before.holiday.minHours } : before.holiday,
     };
     if ((next.workDay.mode as string) === 'fixed_day') throw badRequest('A normal work day can be paid per hour only.', 'BAD_RULE');
     await this.db.query(
-      `INSERT INTO overtime_policies (company_id, requires_approval, currency, monthly_hours, workday_mode, workday_value, dayoff_mode, dayoff_value,
+      `INSERT INTO overtime_policies (company_id, requires_approval, currency, hours_per_day, workday_mode, workday_value, dayoff_mode, dayoff_value,
                                       dayoff_min_hours, holiday_mode, holiday_value, holiday_min_hours, updated_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
-       ON CONFLICT (company_id) DO UPDATE SET requires_approval = $2, currency = $3, monthly_hours = $4, workday_mode = $5, workday_value = $6,
+       ON CONFLICT (company_id) DO UPDATE SET requires_approval = $2, currency = $3, hours_per_day = $4, workday_mode = $5, workday_value = $6,
          dayoff_mode = $7, dayoff_value = $8, dayoff_min_hours = $9, holiday_mode = $10, holiday_value = $11, holiday_min_hours = $12, updated_at = now()`,
-      [companyId, next.requiresApproval, next.currency, next.monthlyHours, next.workDay.mode, next.workDay.value, next.dayOff.mode, next.dayOff.value,
+      [companyId, next.requiresApproval, next.currency, next.hoursPerDay, next.workDay.mode, next.workDay.value, next.dayOff.mode, next.dayOff.value,
         next.dayOff.minHours, next.holiday.mode, next.holiday.value, next.holiday.minHours],
     );
     const d = diff(before as any, next as any);
@@ -143,12 +154,20 @@ export class OvertimeService {
     const payBy = new Map(payRows.map((r) => [r.id, r]));
     const decided = new Map(decisions.map((r) => [`${r.employee_id}|${r.work_date}`, r]));
     const t = (d: Date | null) => (d ? localParts(new Date(d), company.timezone).time : null);
+    // Payroll "work days in the month": each employee's scheduled days in the calendar month of `from` (as payroll counts them).
+    const monthDates = dateRange(`${from.slice(0, 7)}-01`, new Date(Date.UTC(Number(from.slice(0, 4)), Number(from.slice(5, 7)), 0)).toISOString().slice(0, 10));
+    const monthlyHoursOf = (e: SummaryEmployee) => {
+      if (policy.daysBasis !== 'schedule') return policy.monthlyHours;
+      const schedule = (e.scheduleId && built.schedules.get(e.scheduleId)) || built.schedules.get('') || null;
+      const scheduled = schedule ? monthDates.filter((d) => schedule.workDays.includes(isoWeekday(d))).length : 0;
+      return (scheduled || policy.daysPerMonth) * policy.hoursPerDay;
+    };
 
     const employees: OtEmployeeTotals[] = [];
     for (const e of built.employees) {
       const p = payBy.get(e.id);
       const pay = { monthlySalary: p?.monthly_salary ?? null, hourlyRate: p?.hourly_rate ?? null };
-      const rate = hourlyRate(pay, policy);
+      const rate = hourlyRate(pay, { monthlyHours: monthlyHoursOf(e) });
       const days: OtDay[] = [];
       let pendingMinutes = 0;
       for (const d of built.days.get(e.id) ?? []) {

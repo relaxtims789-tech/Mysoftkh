@@ -40,10 +40,11 @@ export class Where {
   }
 }
 
-/** Limits a query on employees (aliased `alias`) to the departments a manager may see. */
-export function scopeEmployees(w: Where, user: AuthUser, alias = 'e'): Where {
+/** Limits a query on employees (aliased `alias`) to the departments a manager may see (`own`: and their own record). */
+export function scopeEmployees(w: Where, user: AuthUser, alias = 'e', own = false): Where {
   if (user.role === 'manager') {
-    w.add(`${alias}.department_id = ANY(?::uuid[])`, user.departmentIds ?? []);
+    if (own && user.employeeId) w.add(`(${alias}.department_id = ANY(?::uuid[]) OR ${alias}.id = ?)`, user.departmentIds ?? [], user.employeeId);
+    else w.add(`${alias}.department_id = ANY(?::uuid[])`, user.departmentIds ?? []);
   }
   return w;
 }

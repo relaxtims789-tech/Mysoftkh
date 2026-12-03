@@ -1,12 +1,15 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../lib/api';
-import { isAdmin, useAuth } from '../lib/auth';
+import { shrinkImage } from '../lib/image';
+import { isAdmin, isSuperAdmin, useAuth } from '../lib/auth';
 import { dateTime, FLAG_LABEL, hm, monthLabel, monthRange, shortDate, SOURCE_LABEL, time12 } from '../lib/format';
 import { KM_DAYS, lang, t } from '../lib/i18n';
 import { Icon } from '../components/Icon';
 import { Alert, Avatar, Badge, DayBadge, ErrorText, Loading, Modal, useAction, useConfirm, useLoad, useToast } from '../components/ui';
+import { RoleBadge, roleLabel } from './Access';
 import { Employee, EmployeeForm } from './Employees';
+import { useDepartments } from './shared';
 import { ManualCorrectionForm } from './Requests';
 import { AllowancesCard } from './EmployeePay';
 
@@ -26,6 +29,7 @@ export function EmployeeDetail() {
   const { id } = useParams();
   const { user } = useAuth();
   const admin = isAdmin(user);
+  const departments = useDepartments();
   const confirm = useConfirm();
   const toast = useToast();
   const { run, error: actionError } = useAction();
@@ -41,11 +45,22 @@ export function EmployeeDetail() {
   if (!e) return <ErrorText error={error} />;
 
   async function uploadPhoto(file: File) {
-    const form = new FormData();
-    form.append('file', file);
-    await run(() => api(`/employees/${e!.id}/photo`, { form }), t('Photo updated'));
-    reload();
+    const ok = await run(async () => {
+      const form = new FormData();
+      form.append('file', await shrinkImage(file));
+      return api(`/employees/${e!.id}/photo`, { form });
+    }, t('Photo updated'));
+    if (ok) reload();
   }
+
+  async function removePhoto() {
+    if ((await confirm({ title: t('Remove photo?'), message: e!.name, confirm: t('Remove'), danger: true })) === false) return;
+    if (await run(() => api(`/employees/${e!.id}/photo`, { method: 'DELETE' }), t('Photo removed'))) reload();
+  }
+
+  // HR cannot change a Company admin's sign-in; nobody disables themself or corrects their own attendance.
+  const self = user?.employee?.id === e.id;
+  const mayManage = e.role !== 'company_admin' || isSuperAdmin(user);
 
   const shift = (n: number) => {
     const d = new Date(`${month}-01T00:00:00Z`);
@@ -57,29 +72,41 @@ export function EmployeeDetail() {
     <>
       <div className="row"><Link to="/admin/employees" className="small"><Icon name="left" size={14} /> {t('Employees')}</Link></div>
       <div className="card card-pad row wrap" style={{ gap: 16 }}>
-        <label style={{ cursor: admin ? 'pointer' : 'default' }} title={admin ? t('Change photo') : undefined}>
-          <Avatar name={e.name} photo={e.profilePhoto} large />
-          {admin && <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(ev) => ev.target.files?.[0] && uploadPhoto(ev.target.files[0])} />}
-        </label>
-        <div className="grow">
+        <div className="stack tight" style={{ alignItems: 'center' }}>
+          <label style={{ cursor: admin ? 'pointer' : 'default' }} title={admin ? t('Change photo') : undefined}>
+            <Avatar name={e.name} photo={e.profilePhoto} large />
+            {admin && <input type="file" accept="image/*" hidden onChange={(ev) => { const f = ev.target.files?.[0]; ev.target.value = ''; if (f) uploadPhoto(f); }} />}
+          </label>
+          {admin && (
+            <div className="row" style={{ gap: 4 }}>
+              <label className="btn sm">
+                <Icon name="upload" size={14} /> {e.profilePhoto ? t('Change photo') : t('Upload photo')}
+                <input type="file" accept="image/*" hidden onChange={(ev) => { const f = ev.target.files?.[0]; ev.target.value = ''; if (f) uploadPhoto(f); }} />
+              </label>
+              {e.profilePhoto && <button className="btn sm ghost icon" aria-label={t('Remove photo')} title={t('Remove photo')} onClick={removePhoto}><Icon name="trash" size={14} /></button>}
+            </div>
+          )}
+        </div>
+        <div className="grow" style={{ minWidth: 220 }}>
           <h1>{e.name}</h1>
           <div className="muted">{e.employeeCode} · {[e.position, e.department, e.branch].filter(Boolean).join(' · ')}</div>
           <div className="row" style={{ marginTop: 6 }}>
             <Badge tone={e.status === 'active' ? 'good' : 'muted'}>{e.status === 'active' ? t('Active') : t('Disabled')}</Badge>
+            {e.role !== 'employee' && <RoleBadge role={e.role} />}
             {e.login?.mustChangePassword && <Badge tone="warn">{t('Temporary password')}</Badge>}
           </div>
         </div>
         {admin && (
           <div className="toolbar">
-            <button className="btn" onClick={() => setCorrecting(true)}><Icon name="wrench" size={16} /> {t('Add correction')}</button>
+            {!self && <button className="btn" onClick={() => setCorrecting(true)}><Icon name="wrench" size={16} /> {t('Add correction')}</button>}
             <button className="btn" onClick={() => setEditing(true)}><Icon name="edit" size={16} /> {t('Edit')}</button>
-            <button className="btn" onClick={async () => {
+            {mayManage && !self && <button className="btn" onClick={async () => {
               if ((await confirm({ title: t('Reset password?'), message: t('{name} will get a temporary password and must choose a new one at next sign-in. Their current sessions end.', { name: e.name }), confirm: t('Reset password') })) === false) return;
               const r = await run(() => api(`/employees/${e.id}/reset-password`, { method: 'POST' }));
               if (r) setSecret(r);
               reload();
-            }}><Icon name="key" size={16} /> {t('Reset password')}</button>
-            {e.status === 'active' ? (
+            }}><Icon name="key" size={16} /> {t('Reset password')}</button>}
+            {!mayManage || self ? null : e.status === 'active' ? (
               <button className="btn danger" onClick={async () => {
                 if ((await confirm({ title: t('Disable employee?'), message: t('{name} will not be able to sign in or scan. Attendance history is kept.', { name: e.name }), confirm: t('Disable'), danger: true })) === false) return;
                 await run(() => api(`/employees/${e.id}`, { method: 'DELETE' }), t('Employee disabled'));
@@ -104,6 +131,8 @@ export function EmployeeDetail() {
             <dt>{t('Branch')}</dt><dd>{e.branch ?? '—'}</dd>
             <dt>{t('Schedule')}</dt><dd>{e.schedule ?? t('Company default')}</dd>
             <dt>{t('Hired')}</dt><dd>{e.hiredOn ? shortDate(e.hiredOn) : '—'}</dd>
+            <dt>{t('Gender')}</dt><dd>{e.gender === 'woman' ? t('Woman') : e.gender === 'man' ? t('Man') : '—'}</dd>
+            <dt>{t('Role')}</dt><dd>{roleLabel(e.role)}{e.role === 'manager' && <> · {e.departmentIds?.length ? e.departmentIds.map((d) => departments.find((x) => x.id === d)?.name ?? '?').join(', ') : <span style={{ color: 'var(--warn)' }}>{t('No departments')}</span>}</>}</dd>
             <dt>{t('Log-in')}</dt><dd>{e.login ? <>{e.login.username} · {e.login.lastLoginAt ? t('last {time}', { time: dateTime(e.login.lastLoginAt) }) : t('never signed in')}</> : '—'}</dd>
           </dl>
         </div>

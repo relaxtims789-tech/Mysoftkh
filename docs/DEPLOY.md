@@ -382,8 +382,8 @@ cp .env.example .env && nano .env
 | `DOMAIN` | `attendance.yourcompany.com` | The address, without `https://` |
 | `DB_PASSWORD` | output of `openssl rand -hex 32` | Database password (never typed by people) |
 | `JWT_SECRET` | output of `openssl rand -hex 32` | Signs log-in tokens. Keep it secret. Changing it signs everyone out. |
-| `SUPERADMIN_EMAIL` | `you@yourcompany.com` | Your platform log-in |
-| `SUPERADMIN_PASSWORD` | a temporary password | Used on the very first start only; you must change it at first sign-in |
+| `SUPERADMIN_EMAIL` | `relaxtims789@gmail.com` | Your platform log-in (Super Admin) |
+| `SUPERADMIN_PASSWORD` | a password you choose | Used on the very first start; you must change it at first sign-in. To set it again later, change it here, run `docker compose up -d`, then `docker compose exec app node apps/api/dist/database/reset-superadmin.js` |
 | `BACKUP_DAYS` | `14` | Days of nightly backups to keep |
 
 Make the two random values with `openssl rand -hex 32` (run it twice and paste each result). Save with Ctrl+O, Enter,

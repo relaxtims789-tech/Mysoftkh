@@ -35,7 +35,7 @@ export function QrCodes() {
   return (
     <>
       <PageHead title={t('QR codes')} sub={t('Print one QR per entrance. A QR holds only a random branch token, never employee data.')}>
-        <Select value={branchId} onChange={(v) => setParams(v ? { branchId: v } : {})} options={branches} placeholder={t('All branches')} />
+        <Select value={branchId} onChange={(v) => setParams(v ? { tab: 'qr', branchId: v } : { tab: 'qr' })} options={branches} placeholder={t('All branches')} />
         <button className="btn primary" onClick={() => setAdding(true)}><Icon name="plus" size={16} /> {t('New QR')}</button>
       </PageHead>
       <ErrorText error={error || actionError} />

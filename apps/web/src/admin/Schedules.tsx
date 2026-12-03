@@ -13,6 +13,9 @@ const addMin = (hhmm: string, m: number) => {
   return `${String(Math.floor(total / 60) % 24).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 };
 
+/** "07:00 AM – no limit" */
+const timeRange = (from: string | null, to: string | null) => `${from ? time12(from) : t('no limit')} – ${to ? time12(to) : t('no limit')}`;
+
 export function Schedules() {
   const { user } = useAuth();
   const admin = isAdmin(user);
@@ -43,6 +46,8 @@ export function Schedules() {
                 <dt>{t('Lunch')}</dt><dd>{s.lunchStart ? `${time12(s.lunchStart)} – ${time12(s.lunchEnd)}` : t('None')}</dd>
                 <dt>{t('Late after')}</dt><dd>{time12(addMin(s.startTime, s.lateAfterMinutes))} <span className="faint">({t('{n} min', { n: s.lateAfterMinutes })})</span></dd>
                 <dt>{t('Grace')}</dt><dd>{t('{n} min', { n: s.graceMinutes })} <span className="faint">({t('early check-out, lunch return')})</span></dd>
+                {(s.checkInFrom || s.checkInTo) && <><dt>{t('Check-in time')}</dt><dd>{timeRange(s.checkInFrom, s.checkInTo)}</dd></>}
+                {(s.checkOutFrom || s.checkOutTo) && <><dt>{t('Check-out time')}</dt><dd>{timeRange(s.checkOutFrom, s.checkOutTo)}</dd></>}
                 <dt>{t('Working days')}</dt><dd>{s.workDays.map((d) => WEEKDAYS[d - 1]).join(', ')}</dd>
                 <dt>{t('Employees')}</dt><dd>{s.employeeCount ?? 0}</dd>
               </dl>
@@ -61,6 +66,7 @@ function ScheduleForm({ schedule, onClose, onSaved }: { schedule?: Schedule; onC
     lunch: schedule ? !!schedule.lunchStart : true, lunchStart: schedule?.lunchStart ?? '12:00', lunchEnd: schedule?.lunchEnd ?? '13:00',
     lateAfterMinutes: schedule?.lateAfterMinutes ?? 15, graceMinutes: schedule?.graceMinutes ?? 5, workDays: schedule?.workDays ?? [1, 2, 3, 4, 5],
     isDefault: schedule?.isDefault ?? false, status: schedule?.status ?? 'active',
+    checkInFrom: schedule?.checkInFrom ?? '', checkInTo: schedule?.checkInTo ?? '', checkOutFrom: schedule?.checkOutFrom ?? '', checkOutTo: schedule?.checkOutTo ?? '',
   });
   const { busy, error, run } = useAction();
   const toggleDay = (d: number) => setF((s) => ({ ...s, workDays: s.workDays.includes(d) ? s.workDays.filter((x) => x !== d) : [...s.workDays, d].sort() }));
@@ -70,6 +76,7 @@ function ScheduleForm({ schedule, onClose, onSaved }: { schedule?: Schedule; onC
     const body = {
       name: f.name, startTime: f.startTime, endTime: f.endTime, lunchStart: f.lunch ? f.lunchStart : null, lunchEnd: f.lunch ? f.lunchEnd : null,
       lateAfterMinutes: Number(f.lateAfterMinutes), graceMinutes: Number(f.graceMinutes), workDays: f.workDays, isDefault: f.isDefault, status: f.status,
+      checkInFrom: f.checkInFrom || null, checkInTo: f.checkInTo || null, checkOutFrom: f.checkOutFrom || null, checkOutTo: f.checkOutTo || null,
     };
     const r = await run(() => (schedule ? api(`/schedules/${schedule.id}`, { method: 'PUT', body }) : api('/schedules', { body })), t('Schedule saved'));
     if (r) onSaved();
@@ -101,6 +108,17 @@ function ScheduleForm({ schedule, onClose, onSaved }: { schedule?: Schedule; onC
             <Field label={t('Lunch ends')} htmlFor="le"><input id="le" type="time" className="input" value={f.lunchEnd} onChange={(e) => setF({ ...f, lunchEnd: e.target.value })} /></Field>
           </div>
         )}
+        <div className="field">
+          <span className="label">{t('Check-in and check-out time')}</span>
+          <span className="faint small">{t('Outside these times staff cannot check in or out, with the button or the QR. Working days only. Empty = no limit.')}</span>
+        </div>
+        <div className="grid2">
+          {([['checkInFrom', t('Check-in opens at')], ['checkInTo', t('Check-in closes at')], ['checkOutFrom', t('Check-out opens at')], ['checkOutTo', t('Check-out closes at')]] as const).map(([k, label]) => (
+            <Field key={k} label={label} htmlFor={`sp-${k}`}><input id={`sp-${k}`} type="time" className="input" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></Field>
+          ))}
+        </div>
+        {f.checkInTo && <div className="alert warn"><Icon name="alert" /><div>{t('After {time} staff who have not checked in count as absent, unless HR fixes it.', { time: time12(f.checkInTo) })}</div></div>}
+        {f.checkOutTo && <div className="alert warn"><Icon name="alert" /><div>{t('After {time} nobody can check out. Choose a late time if staff work overtime.', { time: time12(f.checkOutTo) })}</div></div>}
         <div className="field">
           <span className="label">{t('Working days')}</span>
           <div className="daychips">

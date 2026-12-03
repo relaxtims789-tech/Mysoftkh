@@ -7,9 +7,11 @@ import { isAdmin, ROLE_LABEL, useAuth } from '../lib/auth';
 import { addDays, hm, LEAVE_TYPES, monthRange, shortDate, time12, todayIso } from '../lib/format';
 import { isMiniApp, openTelegramLink, requestWriteAccess, setBackButton, telegramInitData } from '../lib/telegram';
 import { Icon, IconName } from '../components/Icon';
+import { CertificateNote, RequesterBalance, StaffingLine } from '../employee/Leave';
 import { Alert, Avatar, Badge, DayBadge, Empty, ErrorText, Field, Loading, Switch, useAction, useConfirm, useLoad, useToast } from '../components/ui';
 import { ChangePassword, PasswordInput } from '../employee/Login';
 import { BrandLockup } from '../components/Brand';
+import { GuideButton } from '../components/GuideButton';
 import { LangSwitch } from '../components/LangSwitch';
 import { KM_DAYS, lang, t, tServer } from '../lib/i18n';
 
@@ -238,8 +240,11 @@ function LeaveList() {
       {data?.map((l) => (
         <div className="card card-pad stack tight" key={l.id}>
           <div className="row between"><b>{l.employeeName}</b><span className="faint small">{l.employeeCode}</span></div>
-          <div>{LEAVE_TYPES[l.leaveType] ?? l.leaveType} · {shortDate(l.startDate)}{l.endDate !== l.startDate ? ` – ${shortDate(l.endDate)}` : ''} · {Number(l.days) === 1 ? t('1 day') : t('{n} days', { n: l.days })}</div>
+          <div>{LEAVE_TYPES[l.leaveType] ?? l.leaveType} · {shortDate(l.startDate)}{l.endDate !== l.startDate ? ` – ${shortDate(l.endDate)}` : ''} · {Number(l.days) === 1 ? t('1 day') : t('{n} days', { n: l.days })}{l.leaveHours != null ? ` · ${t('{n} h', { n: Math.round(l.leaveHours * 100) / 100 })}` : ''}</div>
           {l.reason && <div className="muted small">“{l.reason}”</div>}
+          <CertificateNote leave={l} />
+          <RequesterBalance leave={l} />
+          <StaffingLine leave={l} />
           <Buttons busy={busy} onApprove={() => decide(`/leave/${l.id}`, 'approve', t('Reject this leave?'))} onReject={() => decide(`/leave/${l.id}`, 'reject', t('Reject this leave?'))} />
         </div>
       ))}
@@ -474,7 +479,7 @@ function SettingsScreen() {
           <a className="day-row" href="/admin" style={{ color: 'inherit', textDecoration: 'none' }}><Icon name="chart" /><span className="grow">{t('Full admin dashboard')}</span><Icon name="right" size={16} /></a>
           <a className="day-row" href="/admin/reports" style={{ color: 'inherit', textDecoration: 'none' }}><Icon name="file" /><span className="grow">{t('Reports')}</span><Icon name="right" size={16} /></a>
           {user?.employee && <a className="day-row" href="/app" style={{ color: 'inherit', textDecoration: 'none' }}><Icon name="phone" /><span className="grow">{t('My own attendance')}</span><Icon name="right" size={16} /></a>}
-          <div className="day-row"><Icon name="settings" /><span className="grow">Language / ភាសា</span><LangSwitch /></div>
+          <div className="day-row"><Icon name="settings" /><span className="grow">Language / ភាសា</span><GuideButton app="manage" className="btn sm" /><LangSwitch className="btn sm" /></div>
         </div>
         <button className="btn danger block lg" onClick={() => { setCompanyOverride(null); logout(); }}><Icon name="logout" /> {t('Sign out')}</button>
       </div>

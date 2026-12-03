@@ -69,3 +69,47 @@ describe('summarizeDay', () => {
     expect(s.lateMinutes).toBe(0);
   });
 });
+
+describe('summarizeDay for top management (noScan)', () => {
+  it('is present on a working day without any scan, never absent', () => {
+    const d = summarizeDay(ctx({ noScan: true, when: 'past' }), []);
+    expect(d).toMatchObject({ status: 'present', lateMinutes: 0, earlyMinutes: 0, overtimeMinutes: 0, flags: ['no_scan'] });
+  });
+  it('is never late, early or on overtime when they do scan', () => {
+    const d = summarizeDay(ctx({ noScan: true, when: 'past' }), [p('check_in', '09:40'), p('check_out', '20:30')]);
+    expect(d).toMatchObject({ status: 'present', lateMinutes: 0, earlyMinutes: 0, overtimeMinutes: 0 });
+    expect(d.checkIn).not.toBeNull();
+    expect(d.flags).not.toContain('missing_check_out');
+  });
+  it('keeps leave, holidays, days off and future days', () => {
+    expect(summarizeDay(ctx({ noScan: true, leave: { type: 'annual' } }), []).status).toBe('leave');
+    expect(summarizeDay(ctx({ noScan: true, holiday: 'Khmer New Year' }), []).status).toBe('holiday');
+    expect(summarizeDay(ctx({ noScan: true, weekday: 7 }), []).status).toBe('day_off');
+    expect(summarizeDay(ctx({ noScan: true, when: 'future' }), []).status).toBe('upcoming');
+  });
+  it('is present from the start of today (not "not yet in")', () => {
+    expect(summarizeDay(ctx({ noScan: true, when: 'today', nowMinutes: 6 * 60 }), []).status).toBe('present');
+  });
+});
+
+describe('summarizeDay with leave by hours', () => {
+  const morning = { type: 'personal', start: timeToMinutes('08:00'), end: timeToMinutes('10:00'), hours: 2 };
+  const afternoon = { type: 'unpaid', start: timeToMinutes('15:00'), end: timeToMinutes('17:00'), hours: 2 };
+  it('leave covering the start: late is counted from the end of the leave', () => {
+    expect(summarizeDay(ctx({ partialLeave: morning }), [p('check_in', '10:05'), p('check_out', '17:00')])).toMatchObject({ status: 'present', lateMinutes: 0, leaveHours: 2, leaveDayFraction: 0.25, leaveType: 'personal' });
+    const late = summarizeDay(ctx({ partialLeave: morning }), [p('check_in', '10:40'), p('check_out', '17:00')]);
+    expect(late).toMatchObject({ status: 'late', lateMinutes: 40 });
+    expect(late.flags).toContain('hourly_leave');
+  });
+  it('leave covering the end: early leave is counted to the start of the leave', () => {
+    expect(summarizeDay(ctx({ partialLeave: afternoon }), [p('check_in', '08:00'), p('check_out', '15:00')])).toMatchObject({ earlyMinutes: 0 });
+    expect(summarizeDay(ctx({ partialLeave: afternoon }), [p('check_in', '08:00'), p('check_out', '14:00')])).toMatchObject({ earlyMinutes: 60 });
+  });
+  it('still absent without any scan (it is not a full day off)', () => {
+    expect(summarizeDay(ctx({ partialLeave: morning }), []).status).toBe('absent');
+  });
+  it('not yet in until the end of a morning leave plus the late margin', () => {
+    expect(summarizeDay(ctx({ partialLeave: morning, when: 'today', nowMinutes: timeToMinutes('10:10') }), []).status).toBe('not_yet');
+    expect(summarizeDay(ctx({ partialLeave: morning, when: 'today', nowMinutes: timeToMinutes('10:20') }), []).status).toBe('absent');
+  });
+});

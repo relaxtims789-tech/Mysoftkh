@@ -1,4 +1,4 @@
-import { Bilingual, dayLabel, time12, TgButton } from './telegram.service';
+import { Bilingual, dayLabel, GroupKind, time12, TgButton } from './telegram.service';
 
 /** Texts of the Telegram messages to staff, in English and Khmer. */
 
@@ -25,13 +25,54 @@ const TYPE_NOUN: Record<string, Bilingual> = {
 const LEAVE: Record<string, Bilingual> = {
   annual: { en: 'Annual leave', km: 'ច្បាប់ប្រចាំឆ្នាំ' },
   sick: { en: 'Sick leave', km: 'ច្បាប់ឈឺ' },
+  special: { en: 'Special leave', km: 'ច្បាប់ពិសេស' },
   personal: { en: 'Personal leave', km: 'ច្បាប់ផ្ទាល់ខ្លួន' },
   maternity: { en: 'Maternity leave', km: 'ច្បាប់មាតុភាព' },
+  paternity: { en: 'Paternity leave', km: 'ច្បាប់សម្រាកលំហែបិតា' },
   unpaid: { en: 'Unpaid leave', km: 'ច្បាប់គ្មានប្រាក់ខែ' },
   other: { en: 'Leave', km: 'ច្បាប់ឈប់សម្រាក' },
 };
 
+/** A leave request for the Telegram messages: hours = all its hours (leave by hours, or days x the work-day hours). */
+export interface LeaveInfo {
+  type: string; start: string; end: string; days: number; hours?: number | null;
+  startTime?: string | null; endTime?: string | null; reason?: string | null;
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/** The type / date / duration lines of a leave message, in English and Khmer. */
+function leaveLines(l: LeaveInfo): { en: string[]; km: string[] } {
+  const t = LEAVE[l.type] ?? LEAVE.other;
+  const byTime = l.startTime && l.endTime ? ` · ${l.startTime.slice(0, 5)}–${l.endTime.slice(0, 5)}` : '';
+  const enDate = (l.start === l.end ? dayLabel(l.start) : `${dayLabel(l.start)} – ${dayLabel(l.end)}`) + byTime;
+  const kmDate2 = (l.start === l.end ? kmDate(l.start) : `${kmDate(l.start)} ដល់ ${kmDate(l.end)}`) + byTime;
+  const h = l.hours != null ? r2(Number(l.hours)) : null;
+  const days = r2(Number(l.days));
+  let enDur: string; let kmDur: string;
+  if (byTime && h != null) { enDur = `${h} h`; kmDur = `${h} ម៉ោង`; }
+  else {
+    const dEn = days === 0.5 ? '½ day' : `${days} day${days === 1 ? '' : 's'}`;
+    const dKm = days === 0.5 ? '½ ថ្ងៃ' : `${days} ថ្ងៃ`;
+    enDur = h != null ? `${dEn} (${h} h)` : dEn;
+    kmDur = h != null ? `${dKm} (${h} ម៉ោង)` : dKm;
+  }
+  return {
+    en: [`📋 Type: ${t.en}`, `📅 Date: ${enDate}`, `⏱️ Duration: ${enDur}`],
+    km: [`📋 ប្រភេទ៖ ${t.km}`, `📅 កាលបរិច្ឆេទ៖ ${kmDate2}`, `⏱️ រយៈពេល៖ ${kmDur}`],
+  };
+}
+
 /** Messages to a company's Telegram group. */
+const KIND_NAMES: Record<GroupKind, Bilingual> = {
+  check_in: { en: 'check-ins', km: 'ចុះវត្តមានចូល' },
+  check_out: { en: 'check-outs', km: 'ចុះវត្តមានចេញ' },
+  leave_staff: { en: 'leave requests of staff', km: 'សំណើច្បាប់របស់បុគ្គលិក' },
+  leave_manager: { en: 'leave requests of managers', km: 'សំណើច្បាប់របស់ប្រធាន' },
+  correction: { en: 'fix-scan requests', km: 'សំណើកែការស្កេន' },
+};
+const kindNames = (kinds: GroupKind[], l: 'en' | 'km') => kinds.map((k) => KIND_NAMES[k][l]).join(l === 'en' ? ', ' : ' · ');
+
 export const groupMessages = {
   punch(p: { name: string; code: string; type: string; time: string; branch: string; status: string; lateMinutes: number; earlyMinutes: number; overtimeMinutes: number }): Bilingual {
     const t = TYPE[p.type] ?? TYPE.check_in;
@@ -61,6 +102,21 @@ It will receive: ${list('en')}.`,
 នឹងទទួលបាន៖ ${list('km')}។`,
     };
   },
+  topicSet(kinds: GroupKind[]): Bilingual {
+    if (!kinds.length) return { en: '✅ This topic is now in the list in MySoft Attendance.', km: '✅ ប្រធានបទនេះមានក្នុងបញ្ជីរបស់ MySoft Attendance ហើយ។' };
+    return { en: `✅ This topic now receives: ${kindNames(kinds, 'en')}.`, km: `✅ ប្រធានបទនេះនឹងទទួល៖ ${kindNames(kinds, 'km')}។` };
+  },
+  topicAdminsOnly: { en: 'Only admins of this group can do that.', km: 'មានតែអ្នកគ្រប់គ្រងក្រុមនេះទេ ដែលអាចធ្វើបាន។' } as Bilingual,
+  topicNotConnected: {
+    en: 'This group is not connected yet. In MySoft Attendance open Settings → Telegram groups and press "Connect a Telegram group" first.',
+    km: 'ក្រុមនេះមិនទាន់បានភ្ជាប់ទេ។ សូមបើក Settings → Telegram groups ក្នុង MySoft Attendance ហើយចុច «Connect a Telegram group» ជាមុនសិន។',
+  } as Bilingual,
+  testTopic(company: string, kinds: GroupKind[]): Bilingual {
+    return {
+      en: `🔔 Test message for ${company}. Posted here: ${kindNames(kinds, 'en') || 'nothing yet'}.`,
+      km: `🔔 សារសាកល្បងសម្រាប់ ${company}។ ទីនេះទទួល៖ ${kindNames(kinds, 'km') || 'មិនទាន់មាន'}។`,
+    };
+  },
   test(company: string): Bilingual {
     return { en: `🔔 Test message from MySoft Attendance for ${company}. Group alerts work.`, km: `🔔 សារសាកល្បងពី MySoft Attendance សម្រាប់ ${company}។ ការជូនដំណឹងក្នុងក្រុមដំណើរការ។` };
   },
@@ -74,80 +130,91 @@ export const OPEN_APP: TgButton = { text: { en: '📲 Open attendance', km: '�
 
 const note = (n?: string | null): Bilingual => (n?.trim() ? { en: `\nNote: ${n.trim()}`, km: `\nចំណាំ៖ ${n.trim()}` } : { en: '', km: '' });
 
+/** Title line, then one fact per line (the same layout as the leave messages). */
+const card = (en: string[], km: string[]): Bilingual => ({ en: en.filter(Boolean).join('\n'), km: km.filter(Boolean).join('\n') });
+/** 105 -> "1 h 45 min" / "1 ម៉ោង 45 នាទី"; 30 -> "30 min". */
+const durEn = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`);
+const durKm = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} ម៉ោង${m % 60 ? ` ${m % 60} នាទី` : ''}` : `${m} នាទី`);
+const noteLines = (n?: string | null): [string, string] => [`💬 Note: ${n?.trim() || '—'}`, `💬 កំណត់សម្គាល់៖ ${n?.trim() || '—'}`];
+
+/** Messages to one staff member (staff bot). */
 export const tgMessages = {
   punch(p: { type: string; time: string; branch: string; status: string; lateMinutes: number; earlyMinutes: number; overtimeMinutes: number }): Bilingual {
     const t = TYPE[p.type] ?? TYPE.check_in;
-    const extra: Bilingual =
-      p.status === 'late' ? { en: `\n⚠️ Late ${p.lateMinutes} min`, km: `\n⚠️ យឺត ${p.lateMinutes} នាទី` }
-      : p.status === 'early_leave' ? { en: `\n⚠️ Early leave ${p.earlyMinutes} min`, km: `\n⚠️ ចេញមុនម៉ោង ${p.earlyMinutes} នាទី` }
-      : p.overtimeMinutes > 0 ? { en: `\n⏱ Overtime ${p.overtimeMinutes} min`, km: `\n⏱ ម៉ោងបន្ថែម ${p.overtimeMinutes} នាទី` }
-      : { en: '', km: '' };
-    return {
-      en: `✅ ${t.en} at ${time12(p.time)}\n📍 ${p.branch}${extra.en}`,
-      km: `✅ ${t.km} ម៉ោង ${time12(p.time)}\n📍 ${p.branch}${extra.km}`,
-    };
+    const extra: [string, string] =
+      p.status === 'late' ? [`⚠️ Late: ${durEn(p.lateMinutes)}`, `⚠️ យឺត៖ ${durKm(p.lateMinutes)}`]
+      : p.status === 'early_leave' ? [`⚠️ Left early: ${durEn(p.earlyMinutes)}`, `⚠️ ចេញមុនម៉ោង៖ ${durKm(p.earlyMinutes)}`]
+      : p.overtimeMinutes > 0 ? [`⏱️ Overtime: ${durEn(p.overtimeMinutes)}`, `⏱️ ម៉ោងបន្ថែម៖ ${durKm(p.overtimeMinutes)}`]
+      : ['', ''];
+    return card(
+      [`✅ ${t.en}`, `🕗 Time: ${time12(p.time)}`, `📍 Branch: ${p.branch}`, extra[0]],
+      [`✅ ${t.km}`, `🕗 ម៉ោង៖ ${time12(p.time)}`, `📍 សាខា៖ ${p.branch}`, extra[1]],
+    );
   },
-
-  leave(decision: 'approve' | 'reject', type: string, start: string, end: string, reviewNote?: string | null): Bilingual {
-    const l = LEAVE[type] ?? LEAVE.other;
-    const enDates = start === end ? dayLabel(start) : `${dayLabel(start)} – ${dayLabel(end)}`;
-    const kmDates = start === end ? kmDate(start) : `${kmDate(start)} ដល់ ${kmDate(end)}`;
-    const n = note(reviewNote);
+  /** The answer to the employee: same layout as the request, with the approver's note. */
+  leave(decision: 'approve' | 'reject', l: LeaveInfo, reviewNote?: string | null): Bilingual {
+    const lines = leaveLines(l);
+    const n = noteLines(reviewNote);
     return decision === 'approve'
-      ? { en: `✅ Your ${l.en.toLowerCase()} (${enDates}) was approved.${n.en}`, km: `✅ ${l.km} (${kmDates}) របស់អ្នកត្រូវបានអនុម័ត។${n.km}` }
-      : { en: `❌ Your ${l.en.toLowerCase()} (${enDates}) was not approved.${n.en}`, km: `❌ ${l.km} (${kmDates}) របស់អ្នកមិនត្រូវបានអនុម័តទេ។${n.km}` };
+      ? card(['✅ Your leave was approved', ...lines.en, n[0]], ['✅ ច្បាប់របស់អ្នកត្រូវបានអនុម័ត', ...lines.km, n[1]])
+      : card(['❌ Your leave was not approved', ...lines.en, n[0]], ['❌ ច្បាប់របស់អ្នកមិនត្រូវបានអនុម័តទេ', ...lines.km, n[1]]);
   },
-
-  correction(decision: 'approve' | 'reject', date: string, type: string, reviewNote?: string | null): Bilingual {
+  /** "Forgot to scan" request decided. time = the time asked for (HH:MM), when known. */
+  correction(decision: 'approve' | 'reject', date: string, type: string, reviewNote?: string | null, time?: string | null): Bilingual {
     const t = TYPE_NOUN[type] ?? TYPE_NOUN.check_in;
-    const n = note(reviewNote);
-    return decision === 'approve'
-      ? { en: `🛠 Your ${t.en} correction for ${dayLabel(date)} was approved.${n.en}`, km: `🛠 សំណើកែ${t.km} ថ្ងៃ ${kmDate(date)} ត្រូវបានអនុម័ត។${n.km}` }
-      : { en: `❌ Your ${t.en} correction for ${dayLabel(date)} was not approved.${n.en}`, km: `❌ សំណើកែ${t.km} ថ្ងៃ ${kmDate(date)} មិនត្រូវបានអនុម័តទេ។${n.km}` };
+    const typeKm = (TYPE[type] ?? TYPE.check_in).km;
+    const typeEn = (TYPE[type] ?? TYPE.check_in).en;
+    const n = noteLines(reviewNote);
+    const title = decision === 'approve'
+      ? [`✅ Your ${t.en} correction was approved`, '✅ សំណើកែការស្កេនត្រូវបានអនុម័ត']
+      : [`❌ Your ${t.en} correction was not approved`, '❌ សំណើកែការស្កេនមិនត្រូវបានអនុម័តទេ'];
+    return card(
+      [title[0], `📋 Type: ${typeEn}`, `📅 Date: ${dayLabel(date)}`, time ? `🕗 Time: ${time12(time)}` : '', n[0]],
+      [title[1], `📋 ប្រភេទ៖ ${typeKm}`, `📅 កាលបរិច្ឆេទ៖ ${kmDate(date)}`, time ? `🕗 ម៉ោង៖ ${time12(time)}` : '', n[1]],
+    );
   },
-
   overtime(decision: 'approve' | 'reject', date: string, minutes: number, reviewNote?: string | null): Bilingual {
-    const n = note(reviewNote);
+    const n = noteLines(reviewNote);
     return decision === 'approve'
-      ? { en: `⏱ Overtime on ${dayLabel(date)}: ${minutes} min approved.${n.en}`, km: `⏱ ម៉ោងបន្ថែមថ្ងៃ ${kmDate(date)}៖ បានអនុម័ត ${minutes} នាទី។${n.km}` }
-      : { en: `❌ Overtime on ${dayLabel(date)} was not approved.${n.en}`, km: `❌ ម៉ោងបន្ថែមថ្ងៃ ${kmDate(date)} មិនត្រូវបានអនុម័តទេ។${n.km}` };
+      ? card(['✅ Your overtime was approved', `📅 Date: ${dayLabel(date)}`, `⏱️ Approved: ${durEn(minutes)}`, n[0]],
+        ['✅ ម៉ោងបន្ថែមត្រូវបានអនុម័ត', `📅 កាលបរិច្ឆេទ៖ ${kmDate(date)}`, `⏱️ បានអនុម័ត៖ ${durKm(minutes)}`, n[1]])
+      : card(['❌ Your overtime was not approved', `📅 Date: ${dayLabel(date)}`, n[0]],
+        ['❌ ម៉ោងបន្ថែមមិនត្រូវបានអនុម័តទេ', `📅 កាលបរិច្ឆេទ៖ ${kmDate(date)}`, n[1]]);
   },
-
   device(decision: 'approve' | 'reject' | 'revoke', name: string | null): Bilingual {
-    const phone = name ? ` (${name})` : '';
-    if (decision === 'approve') return { en: `📱 Your phone${phone} was approved. You can check in now.`, km: `📱 ទូរស័ព្ទរបស់អ្នក${phone} ត្រូវបានអនុម័ត។ ឥឡូវអ្នកអាចចុះវត្តមានបានហើយ។` };
-    return { en: `📱 Your phone${phone} cannot be used for attendance. Please contact HR.`, km: `📱 ទូរស័ព្ទរបស់អ្នក${phone} មិនអាចប្រើចុះវត្តមានបានទេ។ សូមទាក់ទង HR។` };
+    const phone: [string, string] = name ? [`📱 Phone: ${name}`, `📱 ទូរស័ព្ទ៖ ${name}`] : ['', ''];
+    if (decision === 'approve') {
+      return card(['✅ Your phone was approved', phone[0], '👉 You can check in now'], ['✅ ទូរស័ព្ទរបស់អ្នកត្រូវបានអនុម័ត', phone[1], '👉 ឥឡូវអ្នកអាចចុះវត្តមានបានហើយ']);
+    }
+    return card(['❌ Your phone cannot be used for attendance', phone[0], '👉 Please contact HR'], ['❌ ទូរស័ព្ទរបស់អ្នកមិនអាចប្រើចុះវត្តមានបានទេ', phone[1], '👉 សូមទាក់ទង HR']);
   },
-
   payslip(month: string, net: number, currency: string): Bilingual {
     const amount = currency === 'KHR' ? `${Math.round(net).toLocaleString('en-US')} ៛` : `${net.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
-    return {
-      en: `💵 Your payslip for ${monthEn(month)} is ready.\nNet pay: ${amount}`,
-      km: `💵 ប័ណ្ណបើកប្រាក់ខែ ${monthKm(month)} របស់អ្នករួចរាល់ហើយ។\nប្រាក់ខែសុទ្ធ៖ ${amount}`,
-    };
+    return card(
+      ['💵 Your payslip is ready', `📅 Month: ${monthEn(month)}`, `💰 Net pay: ${amount}`],
+      ['💵 ប័ណ្ណបើកប្រាក់ខែរួចរាល់', `📅 ខែ៖ ${monthKm(month)}`, `💰 ប្រាក់ខែសុទ្ធ៖ ${amount}`],
+    );
   },
   payslipButton(month: string): TgButton {
     return { text: { en: '💵 View payslip', km: '💵 មើលប័ណ្ណបើកប្រាក់ខែ' }, path: `/app/payslips/${month}` };
   },
-
   reminder(checkInTime: string): Bilingual {
-    return {
-      en: `⏰ You checked in at ${time12(checkInTime)} but haven't checked out yet.\nDon't forget to check out when you leave.`,
-      km: `⏰ អ្នកបានចុះវត្តមានចូលម៉ោង ${time12(checkInTime)} ប៉ុន្តែមិនទាន់ចុះវត្តមានចេញទេ។\nកុំភ្លេចចុះវត្តមានចេញ ពេលចាកចេញពីការងារ។`,
-    };
+    return card(
+      ["⏰ Don't forget to check out", `🕗 Checked in: ${time12(checkInTime)}`, "📌 You haven't checked out yet"],
+      ['⏰ កុំភ្លេចចុះវត្តមានចេញ', `🕗 ចុះវត្តមានចូល៖ ${time12(checkInTime)}`, '📌 មិនទាន់ចុះវត្តមានចេញទេ'],
+    );
   },
-
   welcome: {
     en: '👋 Welcome to MySoft Attendance!\nTap the button below to open the app, sign in once with your company code, and check in with your phone.',
     km: '👋 សូមស្វាគមន៍មកកាន់ MySoft Attendance!\nចុចប៊ូតុងខាងក្រោម ដើម្បីបើកកម្មវិធី ចូលគណនីតែម្តងដោយប្រើលេខកូដក្រុមហ៊ុន ហើយចុះវត្តមានដោយទូរស័ព្ទរបស់អ្នក។',
   } as Bilingual,
 
-  linked(name: string, company: string | null): Bilingual {
-    const c = company ? ` (${company})` : '';
-    return {
-      en: `✅ Telegram is now connected to ${name}${c}.\nYou'll get messages here about your attendance, approvals and payslips.`,
-      km: `✅ Telegram បានភ្ជាប់ជាមួយ ${name}${c} ហើយ។\nអ្នកនឹងទទួលបានសារនៅទីនេះ អំពីវត្តមាន ការអនុម័ត និងប្រាក់ខែរបស់អ្នក។`,
-    };
+  linked(name: string, company: string | null, code?: string | null): Bilingual {
+    const who = code ? `${name} (${code})` : name;
+    return card(
+      ['✅ Telegram is now connected', `👤 Name: ${who}`, company ? `🏢 Company: ${company}` : '', "🔔 You'll get messages about your attendance, approvals and payslips"],
+      ['✅ Telegram បានភ្ជាប់ហើយ', `👤 ឈ្មោះ៖ ${who}`, company ? `🏢 ក្រុមហ៊ុន៖ ${company}` : '', '🔔 អ្នកនឹងទទួលបានសារអំពីវត្តមាន ការអនុម័ត និងប្រាក់ខែ'],
+    );
   },
 
   linkExpired: {
@@ -180,13 +247,13 @@ export const adminMessages = {
     const d = device ? ` – ${device}` : '';
     return { en: `📱 New phone waiting for approval\n${who(name, code)}${d}`, km: `📱 ទូរស័ព្ទថ្មីកំពុងរង់ចាំការអនុម័ត\n${who(name, code)}${d}` };
   },
-  newLeave(name: string, code: string, type: string, start: string, end: string, days: number, reason: string | null): Bilingual {
-    const enDates = start === end ? dayLabel(start) : `${dayLabel(start)} – ${dayLabel(end)}`;
-    const kmDates = start === end ? kmDate(start) : `${kmDate(start)} ដល់ ${kmDate(end)}`;
-    const r = reason?.trim() ? `\n“${reason.trim()}”` : '';
+  /** New leave request: name, type, date, duration and reason, one per line. */
+  newLeave(name: string, code: string, l: LeaveInfo): Bilingual {
+    const lines = leaveLines(l);
+    const reason = l.reason?.trim() || '—';
     return {
-      en: `🌴 Leave request: ${who(name, code)}\n${LEAVE_EN(type)}, ${enDates} (${days} day${days === 1 ? '' : 's'})${r}`,
-      km: `🌴 សំណើច្បាប់៖ ${who(name, code)}\n${LEAVE_KM(type)} ${kmDates} (${days} ថ្ងៃ)${r}`,
+      en: ['🌴 New leave request', `👤 Name: ${who(name, code)}`, ...lines.en, `📝 Reason: ${reason}`].join('\n'),
+      km: ['🌴 សំណើច្បាប់ថ្មី', `👤 ឈ្មោះ៖ ${who(name, code)}`, ...lines.km, `📝 មូលហេតុ៖ ${reason}`].join('\n'),
     };
   },
   newCorrection(name: string, code: string, date: string, type: string, time: string | null, reason: string): Bilingual {

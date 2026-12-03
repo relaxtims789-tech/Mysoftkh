@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Db, Queryable } from '../../database/db.service';
 import { AuthUser, requireEmployee } from '../../common/auth';
 import { badRequest, notFound } from '../../common/errors';
-import { computePay, DEFAULT_PAYROLL_RULES, PayItem, PayResult, PayrollRules, round2, TaxBracket, TaxTreatment } from '../../domain/payroll';
+import { computePay, DEFAULT_PAYROLL_RULES, LateStep, PayItem, PayResult, PayrollRules, round2, TaxBracket, TaxTreatment } from '../../domain/payroll';
 import { dateRange, isoWeekday } from '../../domain/time';
 import { AuditService, diff } from '../audit/audit.service';
 import { AttendanceSummaryService } from '../attendance/summary.service';
@@ -105,6 +105,8 @@ function rowToSettings(r: any, currency: string): PayrollSettings {
     lateValue: Number(r.late_value),
     lateFree: r.late_free,
     includeEarlyLeave: r.include_early_leave,
+    lateSteps: r.late_steps as LateStep[],
+    lateRepeat: r.late_repeat,
     overtime: r.overtime,
     allowances: r.allowances,
     deductions: r.deductions,
@@ -193,24 +195,31 @@ export class PayrollService {
     if (!brackets.length || brackets[brackets.length - 1].upTo !== null) throw badRequest('The last tax bracket must have no upper limit.', 'BAD_BRACKETS');
     if (brackets.filter((b) => b.upTo === null).length > 1) throw badRequest('Only the last tax bracket can be without an upper limit.', 'BAD_BRACKETS');
     if (n.nssfMinWage > n.nssfMaxWage) throw badRequest('The NSSF minimum wage must be below the maximum.', 'BAD_NSSF');
+    const steps = [...n.lateSteps].sort((a, b) => a.late - b.late);
+    if (n.lateMode === 'per_days' && !steps.length) throw badRequest('Add at least one late step.', 'BAD_LATE_STEPS');
+    if (steps.some((s, i) => i > 0 && (s.late === steps[i - 1].late || s.cut <= steps[i - 1].cut))) {
+      throw badRequest('Each late step needs more late days and a bigger cut than the step before it.', 'BAD_LATE_STEPS');
+    }
     await this.db.query(
       `INSERT INTO payroll_settings (company_id, base_from_attendance, days_basis, fixed_days, unpaid_leave_types, late_deduction, late_mode, late_value, late_free,
           include_early_leave, overtime, allowances, deductions, tax, nssf, exchange_rate, tax_brackets, dependent_allowance, non_resident_rate, fringe_rate,
-          pension_deductible, nssf_pension_employee, nssf_pension_employer, nssf_health_employer, nssf_risk_employer, nssf_min_wage, nssf_max_wage, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, now())
+          pension_deductible, nssf_pension_employee, nssf_pension_employer, nssf_health_employer, nssf_risk_employer, nssf_min_wage, nssf_max_wage,
+          late_steps, late_repeat, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, now())
        ON CONFLICT (company_id) DO UPDATE SET base_from_attendance = $2, days_basis = $3, fixed_days = $4, unpaid_leave_types = $5, late_deduction = $6,
           late_mode = $7, late_value = $8, late_free = $9, include_early_leave = $10, overtime = $11, allowances = $12, deductions = $13, tax = $14, nssf = $15,
           exchange_rate = $16, tax_brackets = $17, dependent_allowance = $18, non_resident_rate = $19, fringe_rate = $20, pension_deductible = $21,
           nssf_pension_employee = $22, nssf_pension_employer = $23, nssf_health_employer = $24, nssf_risk_employer = $25, nssf_min_wage = $26,
-          nssf_max_wage = $27, updated_at = now()`,
+          nssf_max_wage = $27, late_steps = $28, late_repeat = $29, updated_at = now()`,
       [companyId, n.baseFromAttendance, n.daysBasis, n.fixedDays, n.unpaidLeaveTypes, n.lateDeduction, n.lateMode, n.lateValue, n.lateFree, n.includeEarlyLeave,
         n.overtime, n.allowances, n.deductions, n.tax, n.nssf, n.exchangeRate, JSON.stringify(brackets), n.dependentAllowance, n.nonResidentRate, n.fringeRate,
-        n.pensionDeductible, n.nssfPensionEmployee, n.nssfPensionEmployer, n.nssfHealthEmployer, n.nssfRiskEmployer, n.nssfMinWage, n.nssfMaxWage],
+        n.pensionDeductible, n.nssfPensionEmployee, n.nssfPensionEmployer, n.nssfHealthEmployer, n.nssfRiskEmployer, n.nssfMinWage, n.nssfMaxWage,
+        JSON.stringify(steps), n.lateRepeat],
     );
     if (input.currency && input.currency !== before.currency) {
       await this.overtime.updatePolicy(companyId, { currency: input.currency }, actor, ip);
     }
-    const d = diff(before as any, { ...n, taxBrackets: brackets } as any);
+    const d = diff(before as any, { ...n, taxBrackets: brackets, lateSteps: steps } as any);
     await this.audit.log({ companyId, userId: actor.id, action: 'update', module: 'payroll_settings', recordId: companyId, oldValue: d.old, newValue: d.new, ip });
     return this.getSettings(companyId);
   }
@@ -267,6 +276,9 @@ export class PayrollService {
       const absent = days.filter((d) => d.status === 'absent').length;
       const leaveDays = days.filter((d) => d.status === 'leave');
       const unpaidLeave = leaveDays.filter((d) => rules.unpaidLeaveTypes.includes(d.leaveType ?? '')).length;
+      // Unpaid leave by hours: its share of the work day (e.g. 2 h of an 8 h day = 0.25 day).
+      const unpaidHoursDays = Math.round(days.filter((d) => d.status !== 'leave' && d.leaveHours && rules.unpaidLeaveTypes.includes(d.leaveType ?? ''))
+        .reduce((n, d) => n + (d.leaveDayFraction ?? 0), 0) * 100) / 100;
       const o = otBy.get(e.id);
       const pendingDays = o ? o.days.filter((d) => d.status === 'pending').length : 0;
 
@@ -287,11 +299,12 @@ export class PayrollService {
           salary: er?.monthly_salary ?? null,
           hourlyRate: o?.hourlyRate ?? null,
           basisDays: rules.daysBasis === 'fixed' ? rules.fixedDays : scheduled || rules.fixedDays,
-          unpaidDays: absent + unpaidLeave + notEmployed,
+          unpaidDays: absent + unpaidLeave + unpaidHoursDays + notEmployed,
           lateMinutes: days.reduce((s, d) => s + d.lateMinutes, 0),
           earlyMinutes: days.reduce((s, d) => s + d.earlyMinutes, 0),
           lateTimes: days.filter((d) => d.lateMinutes > 0).length,
           earlyTimes: days.filter((d) => d.earlyMinutes > 0).length,
+          lateOrEarlyDays: days.filter((d) => d.lateMinutes > 0 || d.earlyMinutes > 0).length,
           otPay: o ? o.totals.amount ?? 0 : 0,
           earnings,
           deductions,

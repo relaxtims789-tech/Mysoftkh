@@ -11,9 +11,11 @@ import { Alert, Badge, Empty, ErrorText, Field, Loading, Modal, Switch, useActio
 import { PageHead } from './shared';
 
 interface Bracket { upTo: number | null; rate: number }
+interface LateStep { late: number; cut: number }
 interface Settings {
   currency: string; exchangeRate: number; baseFromAttendance: boolean; daysBasis: 'fixed' | 'schedule'; fixedDays: number; unpaidLeaveTypes: string[];
-  lateDeduction: boolean; lateMode: 'per_minute' | 'per_time'; lateValue: number; lateFree: number; includeEarlyLeave: boolean;
+  lateDeduction: boolean; lateMode: 'per_minute' | 'per_time' | 'per_days'; lateValue: number; lateFree: number; includeEarlyLeave: boolean;
+  lateSteps: LateStep[]; lateRepeat: number;
   overtime: boolean; allowances: boolean; deductions: boolean; tax: boolean; nssf: boolean;
   taxBrackets: Bracket[]; dependentAllowance: number; nonResidentRate: number; fringeRate: number; pensionDeductible: boolean;
   nssfPensionEmployee: number; nssfPensionEmployer: number; nssfHealthEmployer: number; nssfRiskEmployer: number; nssfMinWage: number; nssfMaxWage: number;
@@ -453,6 +455,48 @@ function AdvanceForm({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
   );
 }
 
+/** Late days in a month -> days of salary cut. */
+function LateSteps({ steps, repeat, canEdit, onChange }: { steps: LateStep[]; repeat: number; canEdit: boolean; onChange: (steps: LateStep[], repeat: number) => void }) {
+  const edit = (i: number, v: Partial<LateStep>) => onChange(steps.map((s, j) => (j === i ? { ...s, ...v } : s)), repeat);
+  const last = steps[steps.length - 1];
+  const sorted = [...steps].sort((a, b) => a.late - b.late);
+  const end = sorted[sorted.length - 1];
+  // What the steps mean, one line per range of late days.
+  const ranges = sorted.map((s, i) => ({ from: s.late, to: i < sorted.length - 1 ? sorted[i + 1].late - 1 : repeat > 0 ? s.late + repeat - 1 : null, cut: s.cut }));
+  if (end && repeat > 0) ranges.push({ from: end.late + repeat, to: end.late + 2 * repeat - 1, cut: end.cut + 1 });
+  const box = { width: 76, height: 32 };
+  return (
+    <div className="stack" style={{ gap: 10 }}>
+      {steps.map((s, i) => (
+        <div key={i} className="row wrap" style={{ gap: 8 }}>
+          <span>{t('From')}</span>
+          <input className="input" type="number" min={1} max={31} step={1} disabled={!canEdit} style={box} aria-label={t('Late days in the month')} value={s.late} onChange={(e) => edit(i, { late: Number(e.target.value) })} />
+          <span>{t('late days in the month, cut')}</span>
+          <input className="input" type="number" min={0.5} max={31} step={0.5} disabled={!canEdit} style={box} aria-label={t('Days of salary cut')} value={s.cut} onChange={(e) => edit(i, { cut: Number(e.target.value) })} />
+          <span>{t('days of salary')}</span>
+          {canEdit && steps.length > 1 && <button className="btn ghost icon sm" aria-label={t('Remove step')} onClick={() => onChange(steps.filter((_, j) => j !== i), repeat)}><Icon name="trash" size={14} /></button>}
+        </div>
+      ))}
+      {canEdit && steps.length < 10 && (
+        <div><button className="btn sm" onClick={() => onChange([...steps, { late: Math.min(31, (last?.late ?? 0) + 3), cut: (last?.cut ?? 0) + 1 }], repeat)}><Icon name="plus" size={14} /> {t('Add step')}</button></div>
+      )}
+      <Switch checked={repeat > 0} disabled={!canEdit} onChange={(v) => onChange(steps, v ? 3 : 0)} label={t('Keep cutting after the last step')}
+        hint={repeat > 0 ? t('1 more day for every {n} more late days.', { n: repeat }) : t('The cut stays the same after the last step.')} />
+      {repeat > 0 && (
+        <div className="row wrap" style={{ gap: 8 }}>
+          <span>{t('1 more day for every')}</span>
+          <input className="input" type="number" min={1} max={31} step={1} disabled={!canEdit} style={box} aria-label={t('1 more day for every')} value={repeat} onChange={(e) => onChange(steps, Math.max(1, Number(e.target.value)))} />
+          <span>{t('more late days')}</span>
+        </div>
+      )}
+      <div className="faint small">
+        {ranges.map((r) => t(r.cut === 1 ? '{range} late days: cut {n} day' : '{range} late days: cut {n} days', { range: r.to === null ? `${r.from}+` : r.to > r.from ? `${r.from}–${r.to}` : r.from, n: r.cut })).join(' · ')}{repeat > 0 && ' · …'}
+      </div>
+      <div className="faint small">{t('Counted per person per month, once a day, when the check-in is later than the schedule allows. The next month starts again from 0.')}</div>
+    </div>
+  );
+}
+
 /** Pay items on/off, salary days, late deduction, exchange rate, Tax on Salary and NSSF rates. */
 export function PayrollSettingsForm() {
   const canEdit = useCanLock();
@@ -476,7 +520,7 @@ export function PayrollSettingsForm() {
       <section className="stack">
         <h3 style={{ margin: 0 }}>{t('What payroll includes')}</h3>
         {sw('baseFromAttendance', t('Base salary from attendance'), t('Unpaid absent days, unpaid leave and days before starting are taken off the monthly salary. Off = full salary every month.'))}
-        {sw('lateDeduction', t('Late / early-leave deduction'), t('Take pay off for minutes late (and leaving early), after free minutes.'))}
+        {sw('lateDeduction', t('Late / early-leave deduction'), t('Take pay off for being late (and leaving early). Choose how below.'))}
         {sw('overtime', t('Overtime pay'), t('Approved overtime priced with the rates in Settings → Overtime.'))}
         {sw('allowances', t('Allowances & bonuses'), t("Monthly allowances on each employee and this month's bonuses / commissions."))}
         {sw('deductions', t('Deductions & salary advances'), t('One-off deductions and advance repayments.'))}
@@ -518,15 +562,23 @@ export function PayrollSettingsForm() {
           <h3 style={{ margin: 0 }}>{t('Late / early leave')}</h3>
           <div className="grid3">
             <Field label={t('Deduct')}>
-              <select className="select" value={f.lateMode} disabled={!canEdit} onChange={(e) => set('lateMode', e.target.value as Settings['lateMode'])}>
+              <select className="select" value={f.lateMode} disabled={!canEdit} onChange={(e) => {
+                const lateMode = e.target.value as Settings['lateMode'];
+                // Late days count check-ins only, unless it is switched on.
+                setF({ ...f, lateMode, includeEarlyLeave: lateMode !== 'per_days' });
+              }}>
                 <option value="per_minute">{t('Per minute (× minute rate)')}</option>
                 <option value="per_time">{t('Fixed amount per time')}</option>
+                <option value="per_days">{t('Days of salary, by late days')}</option>
               </select>
             </Field>
-            <Field label={f.lateMode === 'per_minute' ? t('Multiplier of the minute rate') : t('{currency} per time', { currency: f.currency })}><input {...num('lateValue')} min={0} step={0.01} /></Field>
-            <Field label={f.lateMode === 'per_minute' ? t('Free minutes per month') : t('Free times per month')}><input {...num('lateFree')} min={0} step={1} /></Field>
+            {f.lateMode !== 'per_days' && <>
+              <Field label={f.lateMode === 'per_minute' ? t('Multiplier of the minute rate') : t('{currency} per time', { currency: f.currency })}><input {...num('lateValue')} min={0} step={0.01} /></Field>
+              <Field label={f.lateMode === 'per_minute' ? t('Free minutes per month') : t('Free times per month')}><input {...num('lateFree')} min={0} step={1} /></Field>
+            </>}
           </div>
-          {sw('includeEarlyLeave', t('Also count leaving early'), t('Minutes / times leaving before the end of work are added to late.'))}
+          {f.lateMode === 'per_days' && <LateSteps steps={f.lateSteps} repeat={f.lateRepeat} canEdit={canEdit} onChange={(lateSteps, lateRepeat) => setF({ ...f, lateSteps, lateRepeat })} />}
+          {sw('includeEarlyLeave', t('Also count leaving early'), f.lateMode === 'per_days' ? t('A day leaving before the end of work counts as a late day. Late and early on the same day counts once.') : t('Minutes / times leaving before the end of work are added to late.'))}
         </section>
       )}
 

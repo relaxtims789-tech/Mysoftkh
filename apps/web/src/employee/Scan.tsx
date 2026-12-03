@@ -42,6 +42,10 @@ const FAIL_TITLES: Record<string, [string, IconName]> = {
   BAD_DEVICE_SIGNATURE: [t('Phone verification failed'), 'shield'],
   BAD_CHALLENGE: [t('Please scan again'), 'refresh'],
   BUTTON_CHECKIN_DISABLED: [t('Please scan the QR code'), 'qr'],
+  CHECK_IN_NOT_OPEN: [t('Not time yet'), 'clock'],
+  CHECK_OUT_NOT_OPEN: [t('Not time yet'), 'clock'],
+  CHECK_IN_CLOSED: [t('Too late'), 'clock'],
+  CHECK_OUT_CLOSED: [t('Too late'), 'clock'],
   ALREADY_CHECKED_IN: [t('Already checked in'), 'check'],
   ALREADY_CHECKED_OUT: [t('Already checked out'), 'check'],
   ALREADY_RECORDED: [t('Already recorded'), 'check'],
@@ -286,8 +290,10 @@ export function ScanFlow({ initialToken, type, punchType }: { initialToken?: str
 
     case 'failed': {
       const [title, icon] = FAIL_TITLES[stage.code] ?? [t('Attendance not recorded'), 'x'];
-      const retry = stage.token && !['DEVICE_PENDING', 'DEVICE_NOT_ALLOWED', 'EMPLOYEE_INACTIVE', 'QR_DISABLED', 'INVALID_QR', 'ALREADY_CHECKED_IN', 'WRONG_BRANCH'].includes(stage.code);
-      const soft = stage.code.startsWith('ALREADY');
+      const retry = stage.token && !/^CHECK_(IN|OUT)_(NOT_OPEN|CLOSED)$/.test(stage.code) && !['DEVICE_PENDING', 'DEVICE_NOT_ALLOWED', 'EMPLOYEE_INACTIVE', 'QR_DISABLED', 'INVALID_QR', 'ALREADY_CHECKED_IN', 'ALREADY_CHECKED_OUT', 'WRONG_BRANCH'].includes(stage.code);
+      // Outside the check-in / check-out time: nothing to try again.
+      const wrongTime = /^CHECK_(IN|OUT)_(NOT_OPEN|CLOSED)$/.test(stage.code);
+      const soft = wrongTime || stage.code.startsWith('ALREADY');
       return (
         <Result tone={soft ? 'info' : 'bad'} icon={soft ? icon : 'x'} title={title} actions={
           <>

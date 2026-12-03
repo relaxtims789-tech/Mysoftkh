@@ -4,7 +4,6 @@ export default {
   'Pending': 'កំពុងរង់ចាំ',
   'Rejected': 'បានបដិសេធ',
   'Removed': 'បានដកចេញ',
-  'This phone': 'ទូរស័ព្ទនេះ',
   'this phone': 'ទូរស័ព្ទនេះ',
   "{phone} becomes {name}'s only phone for attendance. Any other registered phone is removed.":
     '{phone} នឹងក្លាយជាទូរស័ព្ទតែមួយគត់របស់ {name} សម្រាប់ចុះវត្តមាន។ ទូរស័ព្ទផ្សេងទៀតដែលបានចុះឈ្មោះនឹងត្រូវដកចេញ។',

@@ -199,7 +199,7 @@ export class BillingService {
   async setBankQr(bank: 'aba' | 'acleda' | 'telegram', file: Express.Multer.File | undefined, actor: AuthUser, ip: string) {
     const r = await this.settingsRow();
     const col = bank === 'aba' ? 'aba_qr' : bank === 'acleda' ? 'acleda_qr' : 'sales_telegram_qr';
-    const url = file ? this.uploads.saveImage(file, 'logo') : null;
+    const url = file ? await this.uploads.saveImage(file, 'logo') : null;
     await this.db.query(`UPDATE platform_settings SET ${col} = $1, updated_at = now() WHERE id = 1`, [url]);
     this.uploads.remove(r[col]);
     await this.audit.log({ companyId: null, userId: actor.id, action: url ? 'update' : 'delete', module: 'platform_settings', recordId: col, newValue: { [col]: url }, ip });

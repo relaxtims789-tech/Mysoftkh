@@ -28,9 +28,12 @@ export function configureApp(app: NestExpressApplication) {
           // telegram-web-app.js is loaded only when the app runs as a Telegram Mini App.
           'script-src': ["'self'", 'https://telegram.org'],
           'style-src': ["'self'", "'unsafe-inline'"],
-          'img-src': ["'self'", 'data:', 'blob:', 'https://tile.openstreetmap.org', 'https://*.tile.openstreetmap.org'],
+          // Photos and logos come from the storage service (KOOMPI storage or Vercel Blob), so any https image is allowed.
+          'img-src': ["'self'", 'data:', 'blob:', 'https:'],
           'connect-src': ["'self'"],
           'worker-src': ["'self'", 'blob:'],
+          // "Log in with Telegram" button: Telegram's widget runs in a frame from oauth.telegram.org.
+          'frame-src': ["'self'", 'https://oauth.telegram.org'],
           'media-src': ["'self'", 'blob:'],
           // Telegram Web shows Mini Apps in a frame; nobody else may frame the app.
           'frame-ancestors': ['https://web.telegram.org'],
@@ -40,6 +43,8 @@ export function configureApp(app: NestExpressApplication) {
         },
       },
       crossOriginEmbedderPolicy: false,
+      // Telegram's sign-in opens a small window that must report back to the page; other sites stay cut off from it.
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
       // Framing is controlled by frame-ancestors above (X-Frame-Options cannot allow one outside site).
       frameguard: false,
       // OpenStreetMap refuses map tiles requested without a Referer ("Access blocked"); send only our origin.
@@ -61,7 +66,18 @@ export function configureApp(app: NestExpressApplication) {
 function setupDocs(app: INestApplication) {
   const doc = new DocumentBuilder()
     .setTitle('MySoft QR and Phones Attendance API')
-    .setDescription('Staff attendance with printed branch QR codes, employee smartphones, GPS geofencing and device binding. See docs/API.md for the scan flow.')
+    .setDescription(
+      [
+        'Staff attendance with printed branch QR codes, employee smartphones, GPS geofencing and device binding.',
+        '',
+        '**Other systems** use an API key from Admin → Settings → API keys, sent as the `x-api-key` header:',
+        '- **Send attendance** permission: `POST /api/integrations/punches`.',
+        '- **Read data** permission: the read-only endpoints marked with the api-key lock (employees, branches, departments, positions, ' +
+          'schedules, holidays, live attendance, attendance records, leave, corrections, overtime, reports and report export).',
+        '',
+        'People sign in with `POST /api/auth/login` and send `Authorization: Bearer <accessToken>`. See docs/API.md.',
+      ].join('\n'),
+    )
     .setVersion('1.0')
     .addBearerAuth()
     .addApiKey({ type: 'apiKey', name: 'x-api-key', in: 'header' }, 'api-key')

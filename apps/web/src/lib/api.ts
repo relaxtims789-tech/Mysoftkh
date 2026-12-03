@@ -201,6 +201,16 @@ export async function login(body: { companyCode?: string; login: string; passwor
   return s;
 }
 
+/** "Log in with Telegram" button: the data Telegram's login widget returns, checked by the server. */
+export async function loginWithTelegram(data: Record<string, unknown>): Promise<SessionResponse> {
+  const res = await fetch('/api/auth/telegram/widget', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data), credentials: 'same-origin' }).catch(() => null);
+  if (!res) throw new ApiError(0, 'NETWORK', NETWORK_MESSAGE);
+  if (!res.ok) throw await parseError(res);
+  const s = (await res.json()) as SessionResponse;
+  setSession(s);
+  return s;
+}
+
 export async function logout() {
   await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => undefined);
   setSession(null);

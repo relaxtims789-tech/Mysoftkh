@@ -38,11 +38,8 @@ export default {
   // ---------- attendance (modules/attendance) ----------
   'Invalid device.': 'ឧបករណ៍មិនត្រឹមត្រូវ។',
   'Invalid signature.': 'ហត្ថលេខាឌីជីថលមិនត្រឹមត្រូវ។',
-  'ON TIME': 'ទាន់ម៉ោង',
-  'LATE': 'យឺត',
   'EARLY LEAVE': 'ចេញមុនម៉ោង',
   'OVERTIME': 'ម៉ោងបន្ថែម',
-  'DAY OFF': 'ថ្ងៃឈប់',
   'The scan type does not match this action.': 'ប្រភេទការស្កេនមិនត្រូវនឹងសកម្មភាពនេះទេ។',
   'Your location is needed to record attendance. Turn on location and allow access, then try again.':
     'ត្រូវការទីតាំងរបស់អ្នកដើម្បីកត់ត្រាវត្តមាន។ សូមបើកទីតាំង (GPS) ហើយអនុញ្ញាតឱ្យប្រើ រួចព្យាយាមម្តងទៀត។',
@@ -50,7 +47,6 @@ export default {
     'សញ្ញា GPS របស់អ្នកខ្សោយពេក (±# m)។ សូមទៅជិតបង្អួច ឬចេញទៅខាងក្រៅ ហើយព្យាយាមម្តងទៀត។',
   'Your GPS signal is too weak. Move near a window or outside and try again.':
     'សញ្ញា GPS របស់អ្នកខ្សោយពេក។ សូមទៅជិតបង្អួច ឬចេញទៅខាងក្រៅ ហើយព្យាយាមម្តងទៀត។',
-  'This is not an attendance QR code.': 'នេះមិនមែនជាកូដ QR សម្រាប់ចុះវត្តមានទេ។',
   'This QR code is not valid for your company.': 'កូដ QR នេះមិនត្រឹមត្រូវសម្រាប់ក្រុមហ៊ុនរបស់អ្នកទេ។',
   'This QR code has been disabled. Please scan the current QR code at the entrance.': 'កូដ QR នេះត្រូវបានបិទ។ សូមស្កេនកូដ QR បច្ចុប្បន្ននៅច្រកចូល។',
   'Your location is outside the allowed attendance area.': 'ទីតាំងរបស់អ្នកស្ថិតនៅក្រៅតំបន់ដែលអនុញ្ញាតឱ្យចុះវត្តមាន។',
@@ -162,11 +158,9 @@ export default {
   'Only your own pending requests can be cancelled.': 'អាចលុបចោលបានតែសំណើរបស់អ្នកផ្ទាល់ដែលកំពុងរង់ចាំប៉ុណ្ណោះ។',
 
   // ---------- phones (modules/devices) ----------
-  'This phone is registered for attendance.': 'ទូរស័ព្ទនេះបានចុះឈ្មោះសម្រាប់ចុះវត្តមានហើយ។',
   'This phone is waiting for administrator approval. You can scan once it is approved.': 'ទូរស័ព្ទនេះកំពុងរង់ចាំការអនុម័តពីអ្នកគ្រប់គ្រង។ អ្នកអាចស្កេនបានបន្ទាប់ពីវាត្រូវបានអនុម័ត។',
   'This phone was rejected by your administrator. Use your registered phone or contact HR.': 'ទូរស័ព្ទនេះត្រូវបានបដិសេធដោយអ្នកគ្រប់គ្រងរបស់អ្នក។ សូមប្រើទូរស័ព្ទដែលបានចុះឈ្មោះរបស់អ្នក ឬទាក់ទងធនធានមនុស្ស (HR)។',
   'This phone is no longer registered. Contact HR to register it again.': 'ទូរស័ព្ទនេះលែងបានចុះឈ្មោះទៀតហើយ។ សូមទាក់ទងធនធានមនុស្ស (HR) ដើម្បីចុះឈ្មោះវាម្តងទៀត។',
-  'This phone is not registered yet.': 'ទូរស័ព្ទនេះមិនទាន់បានចុះឈ្មោះនៅឡើយទេ។',
   'This browser could not create a device key.': 'កម្មវិធីរុករកនេះមិនអាចបង្កើតសោឧបករណ៍បានទេ។',
   'Device verification failed.': 'ការផ្ទៀងផ្ទាត់ឧបករណ៍បានបរាជ័យ។',
   'The request is invalid. Please try again.': 'សំណើមិនត្រឹមត្រូវ។ សូមព្យាយាមម្តងទៀត។',
@@ -185,7 +179,6 @@ export default {
 
   // ---------- integrations ----------
   'Missing or invalid API key.': 'គ្មាន API key ឬ API key មិនត្រឹមត្រូវ។',
-  'Copy this key now. It is not shown again.': 'សូមចម្លងសោនេះឥឡូវនេះ។ វានឹងមិនបង្ហាញម្តងទៀតទេ។',
 
   // ---------- leave ----------
   'Start date must be YYYY-MM-DD': 'ថ្ងៃចាប់ផ្តើមត្រូវមានទម្រង់ YYYY-MM-DD',
@@ -267,16 +260,8 @@ export default {
   'Only PNG, JPEG or WebP images are allowed.': 'អនុញ្ញាតតែរូបភាព PNG, JPEG ឬ WebP ប៉ុណ្ណោះ។',
 
   // ---------- staff accounts (modules/users) ----------
-  'That phone number is already used by another staff account.': 'លេខទូរស័ព្ទនោះត្រូវបានប្រើដោយគណនីបុគ្គលិកផ្សេងរួចហើយ។',
   'Phone number is not valid. Example: # # # or +# # # #.': 'លេខទូរស័ព្ទមិនត្រឹមត្រូវ។ ឧទាហរណ៍៖ # # # ឬ +# # # #។',
-  'Only an administrator can create administrators.': 'មានតែអ្នកគ្រប់គ្រងប៉ុណ្ណោះដែលអាចបង្កើតអ្នកគ្រប់គ្រងបាន។',
-  'Enter an email or a phone number (or both) for signing in.': 'សូមបញ្ចូលអ៊ីមែល ឬលេខទូរស័ព្ទ (ឬទាំងពីរ) សម្រាប់ចូលគណនី។',
-  'That employee already has a staff account.': 'បុគ្គលិកនោះមានគណនីបុគ្គលិករួចហើយ។',
   'That email (or sign-in name) is already used.': 'អ៊ីមែល (ឬឈ្មោះចូលគណនី) នោះត្រូវបានប្រើរួចហើយ។',
-  'You cannot disable yourself or change your own role.': 'អ្នកមិនអាចបិទគណនីខ្លួនឯង ឬប្តូរតួនាទីរបស់ខ្លួនឯងបានទេ។',
-  'Only an administrator can change administrators.': 'មានតែអ្នកគ្រប់គ្រងប៉ុណ្ណោះដែលអាចកែប្រែអ្នកគ្រប់គ្រងបាន។',
-  'Only accounts linked to an employee can become employee accounts.': 'មានតែគណនីដែលភ្ជាប់ជាមួយបុគ្គលិកប៉ុណ្ណោះ ដែលអាចក្លាយជាគណនីបុគ្គលិកបាន។',
-  'Keep an email or a phone number for signing in.': 'សូមរក្សាអ៊ីមែល ឬលេខទូរស័ព្ទមួយសម្រាប់ចូលគណនី។',
 
   // ---------- public demo (modules/demo, with the default MAIN_SITE_URL) ----------
   'Passwords cannot be changed in the demo. This is the demo; sign up for your own free trial at https://www.mysoftkh.com':
@@ -299,4 +284,30 @@ export default {
     'គណនីចូលប្រើរួមរបស់កំណែបង្ហាញមិនអាចកែប្រែបានទេ។ នេះជាកំណែបង្ហាញ សូមចុះឈ្មោះសាកល្បងឥតគិតថ្លៃផ្ទាល់ខ្លួនរបស់អ្នកនៅ https://www.mysoftkh.com',
   'Employee E# is the shared demo sign-in for the staff app and cannot be changed. This is the demo; sign up for your own free trial at https://www.mysoftkh.com':
     'បុគ្គលិក E# ជាគណនីចូលប្រើរួមសម្រាប់កម្មវិធីបុគ្គលិកក្នុងកំណែបង្ហាញ ហើយមិនអាចកែប្រែបានទេ។ នេះជាកំណែបង្ហាញ សូមចុះឈ្មោះសាកល្បងឥតគិតថ្លៃផ្ទាល់ខ្លួនរបស់អ្នកនៅ https://www.mysoftkh.com',
+
+  // ---------- yearly leave allowance in hours ----------
+  'Not enough leave left: # h left, this request needs # h.': 'ច្បាប់នៅសល់មិនគ្រប់គ្រាន់៖ នៅសល់ # ម៉ោង សំណើនេះត្រូវការ # ម៉ោង។',
+  'Not enough leave left to approve this: # h over the yearly allowance.': 'ច្បាប់នៅសល់មិនគ្រប់គ្រាន់ដើម្បីអនុម័ត៖ លើសច្បាប់ប្រចាំឆ្នាំ # ម៉ោង។',
+  'Each leave type can be listed once.': 'ប្រភេទច្បាប់នីមួយៗ អាចដាក់បានតែម្តង។',
+
+  // ---------- leave balance: special, sick certificate, maternity / paternity ----------
+  'Men take paternity leave (# days).': 'បុរសឈប់ច្បាប់បិតុភាព (# ថ្ងៃ)។',
+  'Women take maternity leave (# days).': 'ស្ត្រីឈប់ច្បាប់មាតុភាព (# ថ្ងៃ)។',
+  'Special leave is at most # days a year: # h left, this request needs # h.': 'ច្បាប់ពិសេសអតិបរមា # ថ្ងៃក្នុងមួយឆ្នាំ៖ នៅសល់ # ម៉ោង សំណើនេះត្រូវការ # ម៉ោង។',
+  'A medical certificate is for sick leave.': 'លិខិតបញ្ជាក់ពីគ្រូពេទ្យ សម្រាប់តែច្បាប់ឈឺ។',
+
+  // ---------- four leave types: own balances ----------
+  'Choose annual, sick, special or maternity / paternity leave.': 'សូមជ្រើសច្បាប់ប្រចាំឆ្នាំ ច្បាប់ឈឺ ច្បាប់ពិសេស ឬច្បាប់មាតុភាព / បិតុភាព។',
+
+  // ---------- monthly leave limit ----------
+  'Monthly limit: at most # days of this leave in #-#. Already taken or waiting: # d; this request needs # d that month.': 'ដែនកំណត់ប្រចាំខែ៖ ច្បាប់នេះអតិបរមា # ថ្ងៃក្នុងខែ #-#។ បានប្រើ ឬកំពុងរង់ចាំ៖ # ថ្ងៃ សំណើនេះត្រូវការ # ថ្ងៃក្នុងខែនោះ។',
+
+
+  // ---------- personal leave ----------
+  "Choose annual, sick, special, personal or maternity / paternity leave.": "សូមជ្រើសច្បាប់ប្រចាំឆ្នាំ ច្បាប់ឈឺ ច្បាប់ពិសេស ច្បាប់ផ្ទាល់ខ្លួន ឬច្បាប់មាតុភាព / បិតុភាព។",
+
+  // ---------- leave balance option 1 / 2 ----------
+  "Enter the yearly balance total.": "សូមបញ្ចូលសមតុល្យសរុបប្រចាំឆ្នាំ។",
+  // ---------- staff Telegram locked ----------
+  'Lunch scans are not used. Choose check-in or check-out.': 'មិនប្រើការស្កេនពេលសម្រាកថ្ងៃត្រង់ទេ។ សូមជ្រើសចុះវត្តមានចូល ឬចុះវត្តមានចេញ។',
 } as Record<string, string>;

@@ -5,7 +5,11 @@ import { ErrorText, Field, Loading, Switch, useAction, useLoad } from '../compon
 
 type Mode = 'multiplier' | 'fixed_hour' | 'fixed_day';
 interface Rule { mode: Mode; value: number; minHours: number }
-interface Policy { requiresApproval: boolean; currency: string; monthlyHours: number; workDay: Rule; dayOff: Rule; holiday: Rule }
+interface Policy {
+  requiresApproval: boolean; currency: string; workDay: Rule; dayOff: Rule; holiday: Rule;
+  /** Hours per month = Payroll's days per month x hours per day. */
+  hoursPerDay: number; daysBasis: 'fixed' | 'schedule'; daysPerMonth: number; monthlyHours: number;
+}
 
 const MODE_LABEL: Record<Mode, string> = {
   multiplier: t('Per hour: × hourly rate'),
@@ -48,7 +52,8 @@ export function OvertimeSettingsCard({ canEdit }: { canEdit: boolean }) {
   useEffect(() => { if (data) setF(data); }, [data]);
   if (!f) return <Loading />;
   const disabled = !canEdit;
-  const exampleRate = 416 / (f.monthlyHours || 208);
+  const monthlyHours = Math.round(f.daysPerMonth * (f.hoursPerDay || 0) * 100) / 100;
+  const exampleRate = 416 / (monthlyHours || 208);
   const example = f.workDay.mode === 'multiplier' ? exampleRate * f.workDay.value : f.workDay.value;
 
   return (
@@ -68,10 +73,20 @@ export function OvertimeSettingsCard({ canEdit }: { canEdit: boolean }) {
               {['USD', 'KHR', 'THB', 'VND'].map((c) => <option key={c}>{c}</option>)}
             </select>
           </Field>
-          <Field label={t('Hours per month')} hint={t("Hourly rate = monthly salary ÷ this (26 days × 8 h = 208). An employee's own hourly rate overrides it.")}>
-            <input className="input" type="number" min={1} max={400} step={0.5} value={f.monthlyHours} disabled={disabled} onChange={(e) => setF({ ...f, monthlyHours: Number(e.target.value) })} />
+          <Field label={t('Hours per day')}>
+            <input className="input" type="number" min={0.5} max={24} step={0.5} value={f.hoursPerDay} disabled={disabled} onChange={(e) => setF({ ...f, hoursPerDay: Number(e.target.value) })} />
+          </Field>
+          <Field label={t('Hours per month')}>
+            <div className="input" style={{ display: 'flex', alignItems: 'center', fontWeight: 600, background: 'var(--surface-2)' }}>
+              {f.daysBasis === 'schedule' ? t('Work days × {h} h', { h: f.hoursPerDay }) : t('{n} h', { n: monthlyHours })}
+            </div>
           </Field>
         </div>
+        <p className="faint small" style={{ margin: 0 }}>
+          {f.daysBasis === 'schedule'
+            ? t("Hours per month = each employee's work days in the month (Payroll settings) × {h} h. Hourly rate = monthly salary ÷ hours per month. An employee's own hourly rate overrides it.", { h: f.hoursPerDay })
+            : t("Hours per month = {d} days (Days per month in Payroll settings) × {h} h = {n} h. Hourly rate = monthly salary ÷ {n}. An employee's own hourly rate overrides it.", { d: f.daysPerMonth, h: f.hoursPerDay, n: monthlyHours })}
+        </p>
         <RuleEditor title={t('Normal work days')} hint={t('Time after the end of work (minimum minutes are set in Attendance rules).')} rule={f.workDay} allowDay={false} currency={f.currency} disabled={disabled} onChange={(r) => setF({ ...f, workDay: r })} />
         <RuleEditor title={t('Days off')} hint={t("Work on a non-working day of the employee's schedule (e.g. Sunday). All hours worked count as overtime.")} rule={f.dayOff} allowDay currency={f.currency} disabled={disabled} onChange={(r) => setF({ ...f, dayOff: r })} />
         <RuleEditor title={t('Public holidays')} hint={t('Work on a holiday from the Holidays list. All hours worked count as overtime.')} rule={f.holiday} allowDay currency={f.currency} disabled={disabled} onChange={(r) => setF({ ...f, holiday: r })} />
@@ -85,7 +100,7 @@ export function OvertimeSettingsCard({ canEdit }: { canEdit: boolean }) {
               const r = await run(() => api<Policy>('/overtime/policy', {
                 method: 'PUT',
                 body: {
-                  requiresApproval: f.requiresApproval, currency: f.currency, monthlyHours: f.monthlyHours,
+                  requiresApproval: f.requiresApproval, currency: f.currency, hoursPerDay: f.hoursPerDay,
                   workDay: { mode: f.workDay.mode, value: f.workDay.value },
                   dayOff: { mode: f.dayOff.mode, value: f.dayOff.value, minHours: f.dayOff.minHours },
                   holiday: { mode: f.holiday.mode, value: f.holiday.value, minHours: f.holiday.minHours },

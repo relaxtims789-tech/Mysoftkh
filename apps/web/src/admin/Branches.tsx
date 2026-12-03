@@ -65,7 +65,7 @@ export function Branches() {
                       }
                     }}><Icon name="qr" size={14} /> {t('Generate QR')}</button>
                   ) : (
-                    <Link className="btn sm" to={`/admin/qr?branchId=${b.id}`}><Icon name="printer" size={14} /> {t('QR codes')}</Link>
+                    <Link className="btn sm" to={`/admin/settings?tab=qr&branchId=${b.id}`}><Icon name="printer" size={14} /> {t('QR codes')}</Link>
                   )}
                 </div>
               )}

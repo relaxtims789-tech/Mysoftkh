@@ -1,8 +1,8 @@
-import { computePay, DEFAULT_PAYROLL_RULES, nssfWage, PayInput, PayrollRules, salaryTaxKhr } from './payroll';
+import { computePay, DEFAULT_PAYROLL_RULES, lateDaysCut, nssfWage, PayInput, PayrollRules, salaryTaxKhr } from './payroll';
 
 const rules = (over: Partial<PayrollRules> = {}): PayrollRules => ({ ...DEFAULT_PAYROLL_RULES, ...over });
 const input = (over: Partial<PayInput> = {}): PayInput => ({
-  salary: 520, hourlyRate: 2.5, basisDays: 26, unpaidDays: 0, lateMinutes: 0, earlyMinutes: 0, lateTimes: 0, earlyTimes: 0, otPay: 0,
+  salary: 520, hourlyRate: 2.5, basisDays: 26, unpaidDays: 0, lateMinutes: 0, earlyMinutes: 0, lateTimes: 0, earlyTimes: 0, lateOrEarlyDays: 0, otPay: 0,
   earnings: [], deductions: [], advances: [], dependents: 0, resident: true, nssfEnrolled: true, ...over,
 });
 
@@ -69,6 +69,23 @@ describe('computePay', () => {
     const r = computePay(input({ lateTimes: 3, earlyTimes: 1 }), rules({ lateDeduction: true, lateMode: 'per_time', lateValue: 2, lateFree: 2, tax: false, nssf: false }), 4100);
     expect(r.lateChargeable).toBe(2);
     expect(r.lateDeduction).toBe(4);
+  });
+
+  it('cuts days of salary by late days', () => {
+    const steps = [{ late: 6, cut: 2 }, { late: 3, cut: 1 }];
+    expect([0, 2, 3, 5, 6, 8, 9, 11, 12].map((n) => lateDaysCut(n, steps, 3))).toEqual([0, 0, 1, 1, 2, 2, 3, 3, 4]);
+    expect([5, 6, 20].map((n) => lateDaysCut(n, steps, 0))).toEqual([1, 2, 2]);
+    expect(lateDaysCut(9, [], 3)).toBe(0);
+
+    const r = rules({ lateDeduction: true, lateMode: 'per_days', includeEarlyLeave: false, tax: false, nssf: false });
+    const pay = computePay(input({ lateTimes: 4, earlyTimes: 3, lateOrEarlyDays: 6, hourlyRate: null }), r, 4100);
+    expect(pay).toMatchObject({ lateChargeable: 4, lateDaysCut: 1, lateDeduction: 20, gross: 500, warnings: [] });
+    // Leaving early counted too: 4 + 3, but one day had both, so 6 days
+    const both = computePay(input({ lateTimes: 4, earlyTimes: 3, lateOrEarlyDays: 6 }), { ...r, includeEarlyLeave: true }, 4100);
+    expect(both).toMatchObject({ lateChargeable: 6, lateDaysCut: 2, lateDeduction: 40 });
+    // Never more than the pay that is left, and nothing while the deduction is switched off
+    expect(computePay(input({ lateTimes: 20, unpaidDays: 25 }), r, 4100).gross).toBe(0);
+    expect(computePay(input({ lateTimes: 6 }), { ...r, lateDeduction: false }, 4100)).toMatchObject({ lateDeduction: 0, lateDaysCut: 0 });
   });
 
   it('taxes non-residents at a flat rate without allowances', () => {

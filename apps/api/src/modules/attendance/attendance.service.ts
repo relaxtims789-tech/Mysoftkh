@@ -1,5 +1,5 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
-import { Db } from '../../database/db.service';
+import { Db, Queryable } from '../../database/db.service';
 import { AuthUser, requireEmployee } from '../../common/auth';
 import { AppError, badRequest, forbidden, notFound } from '../../common/errors';
 import { isP256Jwk, verifyDeviceSignature } from '../../common/crypto';
@@ -7,7 +7,7 @@ import { escapeLike, pageParams, scopeEmployees, Where } from '../../common/sql'
 import { checkGeofence, isValidCoordinate, travelSpeedKmh } from '../../domain/geo';
 import { isWorkingDay } from '../../domain/daily-summary';
 import {
-  AttendanceType, evaluatePunch, isEarlyCheckout, resolveScanType, TodayPunch, TYPE_LABELS, validateScanType,
+  AttendanceType, checkPunchTime, evaluatePunch, finalCheckOut, isEarlyCheckout, punchTimesFor, resolveScanType, Schedule, TodayPunch, TYPE_LABELS, validateScanType,
 } from '../../domain/punch-rules';
 import { addDays, daysBetween, localParts, minutesToTime, timeToMinutes } from '../../domain/time';
 import { AuditService } from '../audit/audit.service';
@@ -244,21 +244,23 @@ export class AttendanceService {
       }
 
       const todayRows = await tx.query(
-        `SELECT attendance_type, scan_time FROM attendance WHERE employee_id = $1 AND work_date = $2 AND NOT is_void ORDER BY scan_time`,
+        `SELECT attendance_type, scan_time, source FROM attendance WHERE employee_id = $1 AND work_date = $2 AND NOT is_void ORDER BY scan_time`,
         [employeeId, local.date],
       );
-      const today: TodayPunch[] = todayRows.map((r) => ({ type: r.attendance_type, time: new Date(r.scan_time), minutes: localParts(new Date(r.scan_time), company.timezone).minutes }));
+      const today: TodayPunch[] = todayRows.map((r) => ({ type: r.attendance_type, time: new Date(r.scan_time), minutes: localParts(new Date(r.scan_time), company.timezone).minutes, source: r.source }));
       const schedule = await this.ctx.scheduleFor(companyId, emp.schedule_id, tx);
       const holiday = await this.ctx.holidayName(companyId, local.date, tx);
       const working = isWorkingDay({ schedule, weekday: local.weekday, holiday });
       const type = requested ?? resolveScanType(today, local.minutes, schedule, rules);
 
-      const violation = validateScanType(type, today, rules, fmt);
+      const noScan = await this.ctx.isNoScan(employeeId, tx);
+      const violation = validateScanType(type, today, rules, fmt)
+        ?? (noScan ? null : checkPunchTime(type, local.minutes, await this.punchTimes(companyId, employeeId, local.date, schedule, working, tx)));
       if (violation) {
         pendingFailure = { status: HttpStatus.CONFLICT, code: violation.code, message: violation.message };
         return null;
       }
-      if (type === 'check_out' && !dto.confirmEarly && isEarlyCheckout(local.minutes, schedule, working)) {
+      if (type === 'check_out' && !dto.confirmEarly && !noScan && isEarlyCheckout(local.minutes, schedule, working)) {
         pendingFailure = {
           status: HttpStatus.CONFLICT, code: 'CONFIRM_EARLY_CHECKOUT',
           message: `Your work ends at ${minutesToTime(timeToMinutes(schedule!.endTime))}. Check out now?`,
@@ -267,7 +269,8 @@ export class AttendanceService {
         return null;
       }
 
-      const ev = evaluatePunch(type, local.minutes, schedule, rules, working);
+      // Top management: a scan is only kept for information (never late, early or overtime).
+      const ev = noScan ? { status: 'on_time', lateMinutes: 0, earlyMinutes: 0, overtimeMinutes: 0 } : evaluatePunch(type, local.minutes, schedule, rules, working);
       const remarks: string[] = [];
       if (mode === 'button') remarks.push('Check-in button (no QR)');
       if (emp.branch_id && site.branch_id && emp.branch_id !== site.branch_id) remarks.push(`At ${site.branch_name}; home branch ${emp.home_branch}`);
@@ -321,6 +324,13 @@ export class AttendanceService {
       record: mapRecord(rec, company.timezone),
       today,
     };
+  }
+
+  /** The check-in and check-out times that apply to this employee on this date. */
+  private async punchTimes(companyId: string, employeeId: string, date: string, schedule: Schedule | null, working: boolean, tx: Queryable) {
+    if (!punchTimesFor(schedule, working, false)) return null;
+    const onLeave = (await this.ctx.approvedLeave(companyId, date, date, employeeId, tx)).has(employeeId);
+    return punchTimesFor(schedule, working, onLeave);
   }
 
   /** The company's Telegram groups: who checked in or out, where and when. */
@@ -381,15 +391,22 @@ export class AttendanceService {
     const summary = built.days.get(employeeId)?.[0] ?? null;
     const punches = built.punches.get(employeeId)?.get(now.date) ?? [];
     const schedule = emp ? (emp.scheduleId && built.schedules.get(emp.scheduleId)) || built.schedules.get('') || null : null;
-    const nextType = resolveScanType(punches.map((p) => ({ type: p.type, minutes: p.minutes, time: p.time })), now.minutes, schedule, company.rules);
+    const todayPunches: TodayPunch[] = punches.map((p) => ({ type: p.type, minutes: p.minutes, time: p.time, source: p.source }));
+    const nextType = resolveScanType(todayPunches, now.minutes, schedule, company.rules);
+    const out = company.rules.oneCheckOut ? finalCheckOut(todayPunches) : undefined;
     return {
       date: now.date,
       time: now.time,
+      minutes: now.minutes,
       timezone: company.timezone,
       schedule: schedule
         ? { startTime: schedule.startTime.slice(0, 5), endTime: schedule.endTime.slice(0, 5), lunchStart: schedule.lunchStart?.slice(0, 5) ?? null, lunchEnd: schedule.lunchEnd?.slice(0, 5) ?? null, lateAfter: minutesToTime(timeToMinutes(schedule.startTime) + schedule.lateAfterMinutes), workDays: schedule.workDays }
         : null,
       summary,
+      punchTimes: emp?.noScan ? null : await this.punchTimes(companyId, employeeId, now.date, schedule, !!summary?.isWorkingDay, this.db),
+      noScan: !!emp?.noScan,
+      /** Checked out for today (HH:MM): no more check-out on the phone. */
+      checkedOut: out ? localParts(new Date(out.time), company.timezone).time : null,
       records: punches.map((p) => ({
         id: p.id, type: p.type, typeLabel: TYPE_LABELS[p.type], time: localParts(new Date(p.time), company.timezone).time, scanTime: p.time,
         status: p.status, lateMinutes: p.lateMinutes, earlyMinutes: p.earlyMinutes, overtimeMinutes: p.overtimeMinutes, branchName: p.branchName,
@@ -416,7 +433,7 @@ export class AttendanceService {
     const from = q.from ?? addDays(to, -30);
     if (from > to) throw badRequest('"From" must be before "to".', 'BAD_RANGE');
     if (daysBetween(from, to) > 400) throw badRequest('Choose a range of at most 400 days.', 'BAD_RANGE');
-    const built = await this.summaries.build(companyId, from, to, user.role === 'employee' ? null : user, { employeeIds: [employeeId], includeInactive: true });
+    const built = await this.summaries.build(companyId, from, to, employeeId === user.employeeId ? null : user, { employeeIds: [employeeId], includeInactive: true });
     const emp = built.employees[0];
     if (!emp) throw notFound('Employee');
     const days = (built.days.get(employeeId) ?? []).slice().reverse();
@@ -530,7 +547,7 @@ export class AttendanceService {
     const company = await this.ctx.get(companyId);
     const w = new Where().add('a.company_id = ?', companyId).add('a.id = ?', id);
     if (user.role === 'employee') w.add('a.employee_id = ?', user.employeeId);
-    else scopeEmployees(w, user);
+    else scopeEmployees(w, user, 'e', true);
     const r = await this.db.maybeOne(
       `SELECT a.*, e.employee_code, e.name AS employee_name, b.name AS branch_name
          FROM attendance a JOIN employees e ON e.id = a.employee_id LEFT JOIN branches b ON b.id = a.branch_id ${w}`,

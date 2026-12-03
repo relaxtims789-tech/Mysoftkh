@@ -2,6 +2,8 @@ import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsNumber, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, MaxLength, Min, ValidateNested, IsNotEmpty, Max } from 'class-validator';
 
+import { EMPLOYEE_ROLES } from './access.service';
+
 export const EMPLOYEE_CODE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
 const CODE_MSG = 'Employee ID may contain letters, numbers, dot, - and _ (max 40).';
 const PHONE = /^[+0-9 ()-]{6,20}$/;
@@ -17,6 +19,12 @@ export class EmployeeDto {
   @ApiPropertyOptional({ description: 'Empty = company default schedule' }) @IsOptional() @IsUUID() scheduleId?: string | null;
   @ApiPropertyOptional({ example: '2024-01-15' }) @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Hire date must be YYYY-MM-DD' }) hiredOn?: string | null;
   @ApiPropertyOptional({ enum: ['active', 'inactive'] }) @IsOptional() @IsIn(['active', 'inactive']) status?: string;
+  @ApiPropertyOptional({ enum: EMPLOYEE_ROLES, description: 'Access to the admin pages. Only a Company admin can give or change it' })
+  @IsOptional() @IsIn(EMPLOYEE_ROLES as unknown as string[]) role?: string;
+  @ApiPropertyOptional({ description: 'Role manager: the departments they see' })
+  @IsOptional() @IsArray() @ArrayMaxSize(200) @IsUUID('all', { each: true }) departmentIds?: string[];
+  @ApiPropertyOptional({ enum: ['man', 'woman'], nullable: true, description: 'Maternity leave (90 days) for women, paternity (7 days) for men' })
+  @IsOptional() @IsIn(['man', 'woman']) gender?: 'man' | 'woman' | null;
   @ApiPropertyOptional({ example: 450, description: 'Monthly salary, used to price overtime (admins / HR only)' })
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }, { message: 'Salary must be a number.' }) @Min(0) @Max(1000000000) monthlySalary?: number | null;
   @ApiPropertyOptional({ example: 2.5, description: 'Hourly rate for overtime; overrides salary / hours per month' })
@@ -38,8 +46,17 @@ export class EmployeeQuery {
   @IsOptional() @IsUUID() departmentId?: string;
   @IsOptional() @IsUUID() branchId?: string;
   @IsOptional() @IsIn(['active', 'inactive', 'all']) status?: string;
+  @IsOptional() @IsIn(EMPLOYEE_ROLES as unknown as string[]) role?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(1000) pageSize?: number;
+}
+
+export class JoinAccountDto {
+  @ApiProperty({ description: 'The old staff account to join to this employee' }) @IsUUID() userId: string;
+}
+
+export class OldAccountStatusDto {
+  @ApiProperty({ enum: ['active', 'disabled'] }) @IsIn(['active', 'disabled']) status: 'active' | 'disabled';
 }
 
 export class ImportRowDto {

@@ -4,7 +4,7 @@ import { timeToMinutes } from './time';
 /** Turns one employee's scans for one date into the day's result (status, late, early, overtime, worked). */
 
 export type DayStatus = 'present' | 'late' | 'absent' | 'leave' | 'holiday' | 'day_off' | 'not_yet' | 'upcoming';
-export type DayFlag = 'early_leave' | 'overtime' | 'missing_check_in' | 'missing_check_out' | 'late_from_lunch' | 'worked_on_leave';
+export type DayFlag = 'early_leave' | 'overtime' | 'missing_check_in' | 'missing_check_out' | 'late_from_lunch' | 'worked_on_leave' | 'no_scan' | 'hourly_leave';
 
 export interface DayPunch {
   id: string;
@@ -31,6 +31,16 @@ export interface DayContext {
   holiday: string | null;
   leave: { type: string } | null;
   rules: PunchRules;
+  /**
+   * Top management (a Top-level position) does not need to scan: present on every working day, never late, absent or
+   * early, and no overtime from scans. Leave, holidays and days off stay as they are. Scans they make are kept for info.
+   */
+  noScan?: boolean;
+  /**
+   * Approved leave by hours on this day (minutes since midnight). The person still works the rest of the day: leave
+   * covering the start moves the "late" line to the end of the leave; leave covering the end moves the "early" line.
+   */
+  partialLeave?: { type: string; start: number; end: number; hours: number } | null;
 }
 
 export interface DaySummary {
@@ -49,6 +59,9 @@ export interface DaySummary {
   flags: DayFlag[];
   holiday: string | null;
   leaveType: string | null;
+  /** Hours of approved leave by hours on this day, and that as a share of the work day (for payroll). */
+  leaveHours?: number | null;
+  leaveDayFraction?: number | null;
 }
 
 export function isWorkingDay(ctx: Pick<DayContext, 'schedule' | 'weekday' | 'holiday'>): boolean {
@@ -83,8 +96,31 @@ export function summarizeDay(ctx: DayContext, punches: DayPunch[]): DaySummary {
     worked = Math.max(0, Math.floor(worked));
   }
 
-  const lateMinutes = working && cin ? cin.lateMinutes : 0;
-  const earlyMinutes = working && cout ? cout.earlyMinutes : 0;
+  const pl = isWorkingDay(ctx) && s ? ctx.partialLeave ?? null : null;
+  const workdayMinutes = s ? timeToMinutes(s.endTime) - timeToMinutes(s.startTime) - (hasLunch(s) ? timeToMinutes(s.lunchEnd!) - timeToMinutes(s.lunchStart!) : 0) : 0;
+  const leaveExtra = pl
+    ? { leaveType: pl.type, leaveHours: pl.hours, leaveDayFraction: workdayMinutes > 0 ? Math.round(((pl.hours * 60) / workdayMinutes) * 100) / 100 : 0 }
+    : {};
+  const coversStart = !!pl && !!s && pl.start <= timeToMinutes(s.startTime) + s.lateAfterMinutes && pl.end > timeToMinutes(s.startTime);
+  const coversEnd = !!pl && !!s && pl.end >= timeToMinutes(s.endTime) - s.graceMinutes && pl.start < timeToMinutes(s.endTime);
+
+  if (ctx.noScan) {
+    const status: DayStatus = ctx.leave && working ? 'leave' : ctx.holiday ? 'holiday' : !working ? 'day_off' : ctx.when === 'future' ? 'upcoming' : 'present';
+    return {
+      date: ctx.date, status, isWorkingDay: working,
+      checkIn: cin?.time ?? null, lunchOut: lout?.time ?? null, lunchIn: lin?.time ?? null, checkOut: cout?.time ?? null,
+      checkInBranchId: cin?.branchId ?? null, lateMinutes: 0, earlyMinutes: 0, overtimeMinutes: 0, workedMinutes: worked,
+      flags: status === 'present' ? ['no_scan'] : [], holiday: ctx.holiday, leaveType: working ? ctx.leave?.type ?? null : null,
+      ...leaveExtra,
+    };
+  }
+
+  let lateMinutes = working && cin ? cin.lateMinutes : 0;
+  let earlyMinutes = working && cout ? cout.earlyMinutes : 0;
+  if (pl && s) {
+    if (coversStart && cin) lateMinutes = cin.minutes > pl.end + s.lateAfterMinutes ? cin.minutes - pl.end : 0;
+    if (coversEnd && cout) earlyMinutes = cout.minutes < pl.start - s.graceMinutes ? pl.start - cout.minutes : 0;
+  }
   let overtimeMinutes = 0;
   if (working) overtimeMinutes = cout ? cout.overtimeMinutes : 0;
   else if (ctx.rules.allowOvertime) overtimeMinutes = worked;
@@ -98,7 +134,7 @@ export function summarizeDay(ctx: DayContext, punches: DayPunch[]): DaySummary {
   else if (ctx.holiday) status = 'holiday';
   else if (!working) status = 'day_off';
   else if (ctx.when === 'future') status = 'upcoming';
-  else if (ctx.when === 'today' && s && (ctx.nowMinutes ?? 0) <= timeToMinutes(s.startTime) + s.lateAfterMinutes) status = 'not_yet';
+  else if (ctx.when === 'today' && s && (ctx.nowMinutes ?? 0) <= Math.max(timeToMinutes(s.startTime), coversStart ? pl!.end : 0) + s.lateAfterMinutes) status = 'not_yet';
   else status = 'absent';
 
   if (cin && !cout && s) {
@@ -108,6 +144,7 @@ export function summarizeDay(ctx: DayContext, punches: DayPunch[]): DaySummary {
   if (earlyMinutes > 0) flags.push('early_leave');
   if (overtimeMinutes > 0) flags.push('overtime');
   if (lin && lin.lateMinutes > 0) flags.push('late_from_lunch');
+  if (pl) flags.push('hourly_leave');
 
   return {
     date: ctx.date,
@@ -125,5 +162,6 @@ export function summarizeDay(ctx: DayContext, punches: DayPunch[]): DaySummary {
     flags,
     holiday: ctx.holiday,
     leaveType: working ? ctx.leave?.type ?? null : null,
+    ...leaveExtra,
   };
 }

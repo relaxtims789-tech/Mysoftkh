@@ -10,3 +10,14 @@ backups/
 caddy-sites/
 *.tsbuildinfo
 marketing/videos/*.mp4
+
+.env.*
+!.env.example
+# ZKTeco bridge: the API key and progress stay on the office PC
+tools/zkteco-bridge/config.json
+tools/zkteco-bridge/state.json*
+tools/zkteco-bridge/bridge.log*
+tools/zkteco-bridge/*.err.log
+cam-zkteco-bridge.zip
+# Staff list exported from the fingerprint machine (personal data, not for git)
+employees-from-B3-C.csv

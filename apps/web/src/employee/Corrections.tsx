@@ -16,6 +16,9 @@ export interface CorrectionItem {
 export function CorrectionsScreen() {
   const { data, error, loading, reload } = useLoad(() => api<CorrectionItem[]>('/corrections', { query: { mine: true } }), []);
   const [form, setForm] = useState({ workDate: addDays(todayIso(), -1), attendanceType: 'check_in', time: '08:00', reason: '' });
+  // Lunch-out / lunch-in only when the company uses lunch scans.
+  const rules = useLoad(() => api<{ rules: { allowLunchScan: boolean } }>('/attendance/today').catch(() => null), []);
+  const lunch = !!rules.data?.rules.allowLunchScan;
   const { busy, error: saveError, run } = useAction();
 
   async function submit(e: FormEvent) {
@@ -42,8 +45,8 @@ export function CorrectionsScreen() {
             <select id="cty" className="select" value={form.attendanceType} onChange={(e) => setForm({ ...form, attendanceType: e.target.value })}>
               <option value="check_in">{t('Check-in')}</option>
               <option value="check_out">{t('Check-out')}</option>
-              <option value="lunch_out">{t('Lunch-out')}</option>
-              <option value="lunch_in">{t('Lunch-in')}</option>
+              {lunch && <option value="lunch_out">{t('Lunch-out')}</option>}
+              {lunch && <option value="lunch_in">{t('Lunch-in')}</option>}
             </select>
           </Field>
           <Field label={t('Reason')} htmlFor="cr">

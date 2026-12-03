@@ -1,7 +1,6 @@
 // Khmer for the shared pieces: components/ui.tsx, lib/api.ts, lib/format.ts.
 export default {
   'Loading': 'កំពុងផ្ទុក',
-  'Close': 'បិទ',
   'Cancel': 'បោះបង់',
   'Confirm': 'បញ្ជាក់',
   'Previous page': 'ទំព័រមុន',

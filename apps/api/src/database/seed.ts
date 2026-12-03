@@ -91,6 +91,14 @@ export interface SeedOptions {
   superAdmin?: boolean;
   /** Attendance rules that differ from the defaults. */
   rules?: { requireGps?: boolean; requireDeviceBinding?: boolean; allowButtonCheckin?: boolean };
+  /**
+   * Full demo (the 6-month local demo): position levels (Manager / Top level), gender, some 2026 hires, leave
+   * allowances with monthly limits, department minimum staff, leave of every type and status (half days, by hours,
+   * sick certificates, maternity / paternity, unpaid), and overtime that needs approval.
+   */
+  rich?: boolean;
+  /** rich: where to write the sample medical-certificate image (the uploads folder). */
+  uploadsDir?: string;
 }
 
 export async function seedDemo(pool: Pool, opts: SeedOptions = {}) {
@@ -152,7 +160,7 @@ export async function seedDemo(pool: Pool, opts: SeedOptions = {}) {
     const holidaySet = new Set(HOLIDAYS.flatMap(([md]) => [year - 1, year, year + 1].map((y) => `${y}-${md}`)));
 
     // Employees: E0001 is Dara Sok in Sales at Phnom Penh (the spec's example employee).
-    type Emp = { id: string; code: string; branch: (typeof branches)[number]; schedule: Schedule; scheduleId: string; device: string | null; punctual: number; dept: string };
+    type Emp = { id: string; code: string; branch: (typeof branches)[number]; schedule: Schedule; scheduleId: string; device: string | null; punctual: number; dept: string; hiredOn: string; gender: 'man' | 'woman' };
     const emps: Emp[] = [];
     const today = localParts(new Date(), TZ).date;
     for (let i = 1; i <= employeeCount; i++) {
@@ -163,12 +171,17 @@ export async function seedDemo(pool: Pool, opts: SeedOptions = {}) {
       const branch = i === 1 ? branches[0] : r < branches[0].share ? branches[0] : r < branches[0].share + branches[1].share ? branches[1] : branches[2];
       const isWarehouse = dept === 'Warehouse';
       const phone = i === 1 ? '012 345 678' : `+855 ${10 + Math.floor(rnd() * 89)} ${String(Math.floor(rnd() * 999999)).padStart(6, '0')}`;
+      // Rich demo: a few people joined this year (pro-rated allowance); everyone has a gender (maternity / paternity).
+      const newHire = opts.rich && i > 10 && rnd() < 0.06;
+      const hiredOn = newHire ? addDays(today, -Math.floor(between(20, Math.min(historyDays + 120, 320)))) : addDays(today, -400 - Math.floor(rnd() * 900));
+      const gender: 'man' | 'woman' = i === 1 ? 'man' : rnd() < 0.5 ? 'woman' : 'man';
       const id = (await c.query(
         `INSERT INTO employees (company_id, employee_code, name, phone, email, department_id, position_id, branch_id, schedule_id, hired_on, monthly_salary)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
         [company, code, name, phone,
           `${name.toLowerCase().replace(/[^a-z]+/g, '.')}${i}@${co.emailDomain}`, deptIds[dept], pick(posIds), branch.id,
-          isWarehouse ? warehouseId : null, addDays(today, -400 - Math.floor(rnd() * 900)), 250 + Math.round(rnd() * 55) * 10])).rows[0].id;
+          isWarehouse ? warehouseId : null, hiredOn, 250 + Math.round(rnd() * 55) * 10])).rows[0].id;
+      if (opts.rich) await c.query('UPDATE employees SET gender = $2 WHERE id = $1', [id, gender]);
       // Payroll details: most are paid by bank transfer; everyone gets a transport allowance, warehouse staff a tax-free meal allowance.
       const bank = rnd() < 0.85 ? pick(['ABA Bank', 'ABA Bank', 'ACLEDA Bank', 'Wing Bank']) : null;
       await c.query(`UPDATE employees SET dependents = $2, bank_name = $3, bank_account = $4, bank_account_name = $5 WHERE id = $1`,
@@ -187,7 +200,7 @@ export async function seedDemo(pool: Pool, opts: SeedOptions = {}) {
            VALUES ($1, $2, $3, $4, $5, $6, 'active', now() - interval '60 days', now() - interval '1 day') RETURNING id`,
           [company, id, jwkThumbprint(jwk), JSON.stringify(jwk), pick(['iPhone 13', 'iPhone 15', 'Galaxy A54', 'Redmi Note 12', 'OPPO A78', 'Vivo Y36']), pick(['iOS', 'Android', 'Android'])])).rows[0].id;
       }
-      emps.push({ id, code, branch, schedule: isWarehouse ? warehouse : office, scheduleId: isWarehouse ? warehouseId : officeId, device, punctual: 0.8 + rnd() * 0.18, dept });
+      emps.push({ id, code, branch, schedule: isWarehouse ? warehouse : office, scheduleId: isWarehouse ? warehouseId : officeId, device, punctual: 0.8 + rnd() * 0.18, dept, hiredOn, gender });
     }
 
     // A second phone waiting for approval (employee E0007).
@@ -215,7 +228,14 @@ export async function seedDemo(pool: Pool, opts: SeedOptions = {}) {
     // Leave: some approved in the past, a couple pending.
     const leaveDays = new Set<string>();
     const leaveRows: unknown[][] = [];
-    for (const e of emps) {
+    if (opts.rich) {
+      await seedRichSetup(c, { company, deptIds, emps, staffIds, today, uploadsDir: opts.uploadsDir, log });
+      const rich = richLeave({ company, emps, staffIds, today, historyDays, holidaySet, leaveDays });
+      await insertMany(c, 'leave_requests',
+        ['company_id', 'employee_id', 'leave_type', 'start_date', 'end_date', 'days', 'reason', 'status', 'approved_by', 'start_time', 'end_time', 'hours', 'requested_type', 'certificate_url', 'approved_at', 'review_note'],
+        rich);
+    }
+    for (const e of opts.rich ? [] : emps) {
       for (let block = 0; block < Math.max(1, Math.round(historyDays / 30)); block++) {
         if (rnd() >= 0.18) continue;
         const start = addDays(today, -Math.floor(between(2, historyDays)));
@@ -225,7 +245,7 @@ export async function seedDemo(pool: Pool, opts: SeedOptions = {}) {
         for (let d = start; d <= end; d = addDays(d, 1)) if (leaveDays.has(`${e.id}|${d}`)) overlaps = true;
         if (overlaps) continue;
         for (let d = start; d <= end; d = addDays(d, 1)) leaveDays.add(`${e.id}|${d}`);
-        leaveRows.push([company, e.id, pick(['annual', 'sick', 'sick', 'personal']), start, end, len, block === 0 ? 'Family matter' : pick(['Family matter', 'Not feeling well', 'Wedding in the province', 'Medical check-up']), 'approved', staffIds.hr]);
+        leaveRows.push([company, e.id, pick(['annual', 'sick', 'sick', 'special']), start, end, len, block === 0 ? 'Family matter' : pick(['Family matter', 'Not feeling well', 'Wedding in the province', 'Medical check-up']), 'approved', staffIds.hr]);
       }
     }
     leaveRows.push([company, emps[2].id, 'annual', addDays(today, 5), addDays(today, 6), 2, 'Trip to Kampot', 'pending', null]);
@@ -253,7 +273,7 @@ export async function seedDemo(pool: Pool, opts: SeedOptions = {}) {
       for (const e of emps) {
         if (e.code === 'E0001' && back === 0) continue; // Dara scans today in the demo
         const working = e.schedule.workDays.includes(isoWeekday(date)) && !holidaySet.has(date);
-        if (!working || leaveDays.has(`${e.id}|${date}`)) continue;
+        if (!working || leaveDays.has(`${e.id}|${date}`) || date < e.hiredOn) continue;
         if (rnd() < 0.03) continue; // absent
         const start = Number(e.schedule.startTime.slice(0, 2)) * 60;
         const end = Number(e.schedule.endTime.slice(0, 2)) * 60;
@@ -270,6 +290,8 @@ export async function seedDemo(pool: Pool, opts: SeedOptions = {}) {
     await insertMany(c, 'attendance',
       ['company_id', 'employee_id', 'branch_id', 'qr_code_id', 'attendance_type', 'scan_time', 'work_date', 'latitude', 'longitude', 'gps_accuracy', 'distance_from_branch', 'device_id', 'source', 'status', 'late_minutes', 'early_minutes', 'overtime_minutes'],
       rows);
+
+    if (opts.rich) await seedOvertimeApprovals(c, company, staffIds.hr, today);
 
     // Spec example: Dara forgot to scan on a recent day -> pending correction.
     const corrDate = addDays(today, -1);
@@ -322,6 +344,155 @@ export async function seedDemo(pool: Pool, opts: SeedOptions = {}) {
   }
 }
 
+// ---------- rich demo (6-month local demo) ----------
+
+/** 1x1 PNG used as the sample medical certificate photo. */
+const SAMPLE_PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a9690000000049454e44ae426082', 'hex');
+
+/**
+ * Position levels (each department's first person is its Manager; two Directors are Top level and approve managers'
+ * leave), leave allowances with monthly limits, department minimum staff at work, overtime approval on.
+ */
+async function seedRichSetup(c: PoolClient, x: { company: string; deptIds: Record<string, string>; emps: { id: string; code: string; dept: string }[]; staffIds: Record<string, string>; today: string; uploadsDir?: string; log: (m: string) => void }) {
+  const { company } = x;
+  const pos = async (name: string, level: string) => {
+    const found = (await c.query('UPDATE positions SET level = $3 WHERE company_id = $1 AND lower(name) = lower($2) RETURNING id', [company, name, level])).rows[0];
+    return (found ?? (await c.query('INSERT INTO positions (company_id, name, level) VALUES ($1, $2, $3) RETURNING id', [company, name, level])).rows[0]).id as string;
+  };
+  const managerPos = await pos('Manager', 'manager');
+  const directorPos = await pos('Director', 'top');
+  const officerPos = (await c.query(`SELECT id FROM positions WHERE company_id = $1 AND name = 'Officer'`, [company])).rows[0].id;
+  // Nobody else holds "Manager" by chance.
+  await c.query('UPDATE employees SET position_id = $2 WHERE company_id = $1 AND position_id = $3', [company, officerPos, managerPos]);
+  const directors: string[] = [];
+  for (const d of Object.keys(x.deptIds)) {
+    const inDept = x.emps.filter((e) => e.dept === d && e.code !== 'E0001');
+    if (d === 'Management') {
+      for (const e of inDept.slice(0, 2)) { await c.query('UPDATE employees SET position_id = $2 WHERE id = $1', [e.id, directorPos]); directors.push(e.id); }
+    } else if (inDept[0]) {
+      await c.query('UPDATE employees SET position_id = $2 WHERE id = $1', [inDept[0].id, managerPos]);
+    }
+  }
+  for (const id of directors) await c.query('INSERT INTO top_level_approvers (company_id, employee_id) VALUES ($1, $2)', [company, id]);
+
+  // Leave allowances (from 1 January this year, so 2027 shows roll-over).
+  await c.query(`INSERT INTO leave_policies (company_id, year_start, prorate_new_staff, started_on) VALUES ($1, 'calendar', true, $2)`, [company, `${x.today.slice(0, 4)}-01-01`]);
+  await insertMany(c, 'leave_allowances', ['company_id', 'leave_type', 'days_per_year', 'when_used_up', 'carry_over_max_hours', 'max_days_per_month'], [
+    [company, 'annual', 18, 'block', 24, 4],
+    [company, 'sick', 7, 'unpaid', 0, null],
+    [company, 'special', 7, 'block', 0, 3],
+    [company, 'personal', 3, 'block', 0, 2],
+  ]);
+
+  // Department minimum staff at work: 3 departments.
+  for (const d of ['Sales', 'Customer Service', 'Warehouse']) {
+    const n = x.emps.filter((e) => e.dept === d).length;
+    if (n > 3) await c.query('UPDATE departments SET min_staff_at_work = $2 WHERE id = $1', [x.deptIds[d], Math.max(1, n - 3)]);
+  }
+
+  // Overtime needs approval (paid at 1.5x / 2x).
+  await c.query(`INSERT INTO overtime_policies (company_id, requires_approval) VALUES ($1, true) ON CONFLICT (company_id) DO UPDATE SET requires_approval = true`, [company]);
+
+  if (x.uploadsDir) {
+    fs.mkdirSync(x.uploadsDir, { recursive: true });
+    fs.writeFileSync(path.join(x.uploadsDir, 'certificate-demo.png'), SAMPLE_PNG);
+  }
+}
+
+/** Leave of every type and status over the history (and the next month), without overlaps. */
+function richLeave(x: { company: string; emps: { id: string; gender: 'man' | 'woman'; hiredOn: string; schedule: Schedule }[]; staffIds: Record<string, string>; today: string; historyDays: number; holidaySet: Set<string>; leaveDays: Set<string> }) {
+  const rows: unknown[][] = [];
+  const { company, today } = x;
+  const hr = x.staffIds.hr;
+  const isWork = (e: { schedule: Schedule }, d: string) => e.schedule.workDays.includes(isoWeekday(d)) && !x.holidaySet.has(d);
+  const free = (e: { id: string }, a: string, b: string) => { for (let d = a; d <= b; d = addDays(d, 1)) if (x.leaveDays.has(`${e.id}|${d}`)) return false; return true; };
+  const take = (e: { id: string }, a: string, b: string) => { for (let d = a; d <= b; d = addDays(d, 1)) x.leaveDays.add(`${e.id}|${d}`); };
+  /** A work day at least `from` days back (negative = future), moved forward to a work day. */
+  const workDayAt = (e: { schedule: Schedule }, back: number) => { let d = addDays(today, -back); for (let i = 0; i < 7 && !isWork(e, d); i++) d = addDays(d, 1); return d; };
+  /** End date after n work days from start, and the work days counted. */
+  const span = (e: { schedule: Schedule }, start: string, n: number) => { let d = start, k = 0, end = start; for (let i = 0; i < 14 && k < n; i++, d = addDays(d, 1)) if (isWork(e, d)) { k++; end = d; } return { end, days: k }; };
+  const status = (past: boolean) => { if (!past) return 'pending'; const r = rnd(); return r < 0.88 ? 'approved' : r < 0.94 ? 'rejected' : 'cancelled'; };
+  const decided = (st: string, start: string) => (st === 'approved' || st === 'rejected' ? hr : null);
+  const at = (st: string, start: string) => (st === 'approved' || st === 'rejected' ? zonedToUtc(addDays(start, -2), '10:15', TZ) : null);
+  const push = (e: { id: string }, type: string, start: string, end: string, days: number, reason: string, st: string, extra: Partial<{ startTime: string; endTime: string; hours: number; requestedType: string; certificate: string; note: string }> = {}) => {
+    rows.push([company, e.id, type, start, end, days, reason, st, decided(st, start), extra.startTime ?? null, extra.endTime ?? null, extra.hours ?? null, extra.requestedType ?? null, extra.certificate ?? null, at(st, start),
+      st === 'rejected' ? extra.note ?? pick(['Too many people off that week', 'Busy period, please choose other dates', 'Please ask your manager first']) : null]);
+    if (st === 'approved' || st === 'pending') take(e, start, end);
+  };
+  const H = x.historyDays;
+  // Maternity (2 women, 90 days) and paternity (3 men, 7 days), approved. Booked first: the shorter leave fits around them.
+  for (const e of x.emps.filter((p) => p.gender === 'woman' && p.hiredOn < addDays(today, -365)).slice(3, 5)) {
+    const start = workDayAt(e, Math.floor(between(60, Math.min(H, 150))));
+    const end = addDays(start, 89);
+    if (free(e, start, end)) push(e, 'maternity', start, end, 64, 'Maternity leave', 'approved');
+  }
+  for (const e of x.emps.filter((p) => p.gender === 'man' && p.hiredOn < addDays(today, -365)).slice(4, 7)) {
+    const start = workDayAt(e, Math.floor(between(10, H)));
+    const end = addDays(start, 6);
+    if (free(e, start, end)) push(e, 'paternity', start, end, 5, 'Baby born', 'approved');
+  }
+  for (const e of x.emps) {
+    // Annual leave: 2-4 times, 1-3 work days.
+    for (let k = 0, n = 2 + Math.floor(rnd() * 3); k < n; k++) {
+      const back = Math.floor(between(-30, H));
+      const start = workDayAt(e, back);
+      if (start < e.hiredOn) continue;
+      const { end, days } = span(e, start, 1 + Math.floor(rnd() * 3));
+      if (!free(e, start, end)) continue;
+      push(e, 'annual', start, end, days, pick(['Family trip', 'Visiting parents in the province', 'Personal errands', 'Trip to Kampot', 'Rest']), status(start <= today));
+    }
+    // Sick leave: 0-2 times; a half day, one day, or 2 days (2 days: usually with a certificate).
+    for (let k = 0, n = Math.floor(rnd() * 3); k < n; k++) {
+      const start = workDayAt(e, Math.floor(between(1, H)));
+      if (start < e.hiredOn || !free(e, start, start)) continue;
+      const r = rnd();
+      if (r < 0.3) { push(e, 'sick', start, start, 0.5, 'Not feeling well', status(true)); continue; }
+      if (r < 0.7) { push(e, 'sick', start, start, 1, pick(['Fever', 'Flu', 'Stomach ache']), status(true)); continue; }
+      const { end, days } = span(e, start, 2);
+      if (!free(e, start, end)) continue;
+      push(e, 'sick', start, end, days, pick(['Fever', 'Dengue check', 'Back pain']), status(true), rnd() < 0.7 ? { certificate: '/uploads/certificate-demo.png' } : {});
+    }
+    // Special leave: sometimes 2 hours, sometimes a full day.
+    if (rnd() < 0.45) {
+      const start = workDayAt(e, Math.floor(between(-20, H)));
+      if (start >= e.hiredOn && free(e, start, start)) {
+        if (rnd() < 0.5) push(e, 'special', start, start, 0.25, pick(['Bank appointment', "Child's school meeting"]), status(start <= today), { startTime: '08:00', endTime: '10:00', hours: 2 });
+        else push(e, 'special', start, start, 1, pick(['Wedding in the family', 'Funeral', 'Moving house']), status(start <= today));
+      }
+    }
+    // Personal leave: sometimes a half day or a full day.
+    if (rnd() < 0.35) {
+      const start = workDayAt(e, Math.floor(between(-20, H)));
+      if (start >= e.hiredOn && free(e, start, start)) {
+        push(e, 'personal', start, start, rnd() < 0.5 ? 0.5 : 1, pick(['Personal matter', 'Renewing ID card', 'Family errand']), status(start <= today));
+      }
+    }
+  }
+  // Two requests saved as unpaid leave because the sick balance was used up.
+  for (const e of x.emps.slice(20, 22)) {
+    const start = workDayAt(e, Math.floor(between(5, 40)));
+    if (free(e, start, start)) push(e, 'unpaid', start, start, 1, 'Fever again', 'approved', { requestedType: 'sick' });
+  }
+  return rows;
+}
+
+/** Overtime approval: older days decided (mostly approved, some for fewer minutes or rejected); the last week waits. */
+async function seedOvertimeApprovals(c: PoolClient, company: string, reviewer: string, today: string) {
+  const days = (await c.query(
+    `SELECT employee_id, work_date::text AS work_date, sum(overtime_minutes)::int AS m FROM attendance
+      WHERE company_id = $1 AND overtime_minutes > 0 AND work_date < $2 GROUP BY employee_id, work_date`,
+    [company, addDays(today, -7)],
+  )).rows;
+  const rows: unknown[][] = [];
+  for (const d of days) {
+    const r = rnd();
+    const status = r < 0.85 ? 'approved' : 'rejected';
+    const minutes = status === 'approved' ? (rnd() < 0.2 ? Math.max(30, Math.round((d.m * 0.6) / 15) * 15) : d.m) : null;
+    rows.push([company, d.employee_id, d.work_date, status, minutes, status === 'rejected' ? 'Not requested by the manager' : null, reviewer, zonedToUtc(addDays(d.work_date, 1), '09:00', TZ)]);
+  }
+  await insertMany(c, 'overtime_approvals', ['company_id', 'employee_id', 'work_date', 'status', 'approved_minutes', 'review_note', 'reviewed_by', 'reviewed_at'], rows);
+}
+
 export function demoLoginsText() {
   return [
     'QR Attendance - demo log-ins (password for every account: ' + DEMO_PASSWORD + ')',
@@ -353,7 +524,8 @@ async function main() {
       console.log('database wiped');
     }
     await runMigrations(pool);
-    await seedDemo(pool, { employees: arg('employees', 120), days: arg('days', 30) });
+    const rich = process.argv.includes('--rich');
+    await seedDemo(pool, { employees: arg('employees', 120), days: arg('days', 30), rich, uploadsDir: config.uploadsDir });
     fs.mkdirSync(config.storageDir, { recursive: true });
     const file = path.join(config.storageDir, 'demo-logins.txt');
     fs.writeFileSync(file, demoLoginsText() + '\n');

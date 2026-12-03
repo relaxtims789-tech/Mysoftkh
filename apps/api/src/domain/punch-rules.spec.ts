@@ -1,4 +1,4 @@
-import { evaluatePunch, isEarlyCheckout, PunchRules, resolveScanType, Schedule, TodayPunch, validateScanType } from './punch-rules';
+import { checkPunchTime, evaluatePunch, isEarlyCheckout, punchTimesFor, PunchRules, resolveScanType, Schedule, TodayPunch, validateScanType } from './punch-rules';
 import { timeToMinutes } from './time';
 
 const schedule: Schedule = {
@@ -90,8 +90,17 @@ describe('validateScanType', () => {
   it('rejects lunch-in without lunch-out', () => {
     expect(validateScanType('lunch_in', [punch('check_in', '07:55')], rules, fmt)?.code).toBe('LUNCH_NOT_STARTED');
   });
-  it('allows a later check-out (last out counts)', () => {
-    expect(validateScanType('check_out', [punch('check_in', '07:55'), punch('check_out', '17:00')], rules, fmt)).toBeNull();
+  it('one check-out a day on the phone; check-outs from fingerprint machines do not block it', () => {
+    const out = punch('check_out', '17:00');
+    const once = { ...rules, oneCheckOut: true };
+    // off (as before): a later check-out replaces the earlier one
+    expect(validateScanType('check_out', [punch('check_in', '07:55'), out], rules, fmt)).toBeNull();
+    for (const source of [undefined, 'qr', 'button', 'manual', 'correction']) {
+      expect(validateScanType('check_out', [punch('check_in', '07:55'), { ...out, source }], once, fmt)?.code).toBe('ALREADY_CHECKED_OUT');
+    }
+    for (const source of ['zkteco', 'face', 'import']) {
+      expect(validateScanType('check_out', [punch('check_in', '07:55'), { ...out, source }], once, fmt)).toBeNull();
+    }
   });
 });
 
@@ -100,5 +109,38 @@ describe('isEarlyCheckout', () => {
     expect(isEarlyCheckout(at('08:05'), schedule, true)).toBe(true);
     expect(isEarlyCheckout(at('16:56'), schedule, true)).toBe(false);
     expect(isEarlyCheckout(at('08:05'), schedule, false)).toBe(false);
+  });
+});
+
+describe('check-in and check-out times', () => {
+  const limited: Schedule = { ...schedule, checkInFrom: '07:00:00', checkInTo: '10:00:00', checkOutFrom: '16:00:00', checkOutTo: '20:00:00' };
+  const code = (type: TodayPunch['type'], t: string, s: Schedule | null = limited, working = true, onLeave = false) =>
+    checkPunchTime(type, at(t), punchTimesFor(s, working, onLeave))?.code ?? null;
+
+  it('refuses before it opens and after it closes; both ends are allowed', () => {
+    expect(code('check_in', '06:59')).toBe('CHECK_IN_NOT_OPEN');
+    expect(code('check_in', '07:00')).toBeNull();
+    expect(code('check_in', '10:00')).toBeNull();
+    expect(code('check_in', '10:01')).toBe('CHECK_IN_CLOSED');
+    expect(code('check_out', '15:59')).toBe('CHECK_OUT_NOT_OPEN');
+    expect(code('check_out', '20:00')).toBeNull();
+    expect(code('check_out', '20:01')).toBe('CHECK_OUT_CLOSED');
+    expect(checkPunchTime('check_out', at('20:01'), punchTimesFor(limited, true, false))?.message).toBe('Check-out closed at 20:00.');
+  });
+  it('no limit: no schedule, no times, days off, lunch', () => {
+    expect(code('check_in', '03:00', null)).toBeNull();
+    expect(code('check_in', '03:00', schedule)).toBeNull();
+    expect(code('check_in', '03:00', limited, false)).toBeNull();
+    expect(code('lunch_out', '22:00')).toBeNull();
+  });
+  it('with leave that day: may come later and leave earlier', () => {
+    expect(code('check_in', '13:00', limited, true, true)).toBeNull();
+    expect(code('check_out', '11:00', limited, true, true)).toBeNull();
+    expect(code('check_in', '06:00', limited, true, true)).toBe('CHECK_IN_NOT_OPEN');
+    expect(code('check_out', '21:00', limited, true, true)).toBe('CHECK_OUT_CLOSED');
+  });
+  it('check-out does not open before check-in does', () => {
+    expect(code('check_out', '06:00', { ...schedule, checkInFrom: '07:00' })).toBe('CHECK_OUT_NOT_OPEN');
+    expect(code('check_out', '07:00', { ...schedule, checkInFrom: '07:00' })).toBeNull();
   });
 });

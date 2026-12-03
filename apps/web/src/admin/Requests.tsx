@@ -2,13 +2,13 @@ import { FormEvent, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
 import { isAdmin, useAuth } from '../lib/auth';
-import { addDays, dateTime, LEAVE_TYPES, shortDate, time12, todayIso } from '../lib/format';
+import { addDays, dateTime, LEAVE_TYPES, shortDate, time12, todayIso, leavePeriod } from '../lib/format';
 import { t, tServer } from '../lib/i18n';
 import { Icon } from '../components/Icon';
 import { Badge, Empty, ErrorText, Field, Loading, Modal, useAction, useConfirm, useLoad } from '../components/ui';
 import type { CorrectionItem } from '../employee/Corrections';
 import type { LeaveItem } from '../employee/Leave';
-import { REQUEST_TONE } from '../employee/Leave';
+import { CertificateNote, REQUEST_TONE, StaffingLine } from '../employee/Leave';
 import { PageHead } from './shared';
 
 const STATUS_TABS = [['pending', t('Pending')], ['approved', t('Approved')], ['rejected', t('Rejected')], ['all', t('All')]];
@@ -147,7 +147,7 @@ export function LeaveAdmin() {
   const review = async (l: LeaveItem, decision: 'approve' | 'reject') => {
     const note = await confirm({
       title: decision === 'approve' ? t('Approve leave?') : t('Reject leave?'),
-      message: <>{l.employeeName}: {LEAVE_TYPES[l.leaveType]}, {shortDate(l.startDate)}{l.endDate !== l.startDate ? ` → ${shortDate(l.endDate)}` : ''} ({t(l.days === 1 ? '{n} day' : '{n} days', { n: l.days })}).</>,
+      message: <>{l.employeeName}: {LEAVE_TYPES[l.leaveType]}, {leavePeriod(l)}.</>,
       confirm: decision === 'approve' ? t('Approve') : t('Reject'),
       danger: decision === 'reject',
       input: { label: t('Note (optional)') },
@@ -175,9 +175,9 @@ export function LeaveAdmin() {
                   <tr key={l.id}>
                     <td><Link to={`/admin/employees/${l.employeeId}`}><b>{l.employeeName}</b></Link><div className="faint small">{l.employeeCode} · {l.department ?? ''}</div></td>
                     <td>{LEAVE_TYPES[l.leaveType]}</td>
-                    <td className="nowrap">{shortDate(l.startDate)}{l.endDate !== l.startDate ? ` → ${shortDate(l.endDate)}` : ''}</td>
-                    <td className="num">{l.days}</td>
-                    <td className="small" style={{ maxWidth: 260 }}>{l.reason ?? '—'}</td>
+                    <td className="nowrap">{shortDate(l.startDate)}{l.endDate !== l.startDate ? ` → ${shortDate(l.endDate)}` : ''}{l.startTime ? ` · ${l.startTime}–${l.endTime}` : ''}</td>
+                    <td className="num nowrap">{l.hours ? t('{n} h', { n: l.hours }) : <>{l.days}{l.leaveHours != null && <div className="faint small">{t('{n} h', { n: Math.round(l.leaveHours * 100) / 100 })}</div>}</>}</td>
+                    <td className="small" style={{ maxWidth: 260 }}>{l.reason ?? '—'}<CertificateNote leave={l} /><StaffingLine leave={l} /></td>
                     <td><Badge tone={REQUEST_TONE[l.status]}>{STATUS_LABEL[l.status] ?? l.status}</Badge>{l.approvedBy && <div className="faint small">{l.approvedBy}</div>}</td>
                     <td>
                       {l.status === 'pending' && l.employeeId !== user?.employee?.id && (

@@ -9,7 +9,7 @@ import { isoWeekday, localParts, zonedToUtc } from '../../domain/time';
 import { AuditService } from '../audit/audit.service';
 import { CompanyContextService } from '../core/company-context.service';
 import { TelegramService } from '../core/telegram.service';
-import { adminMessages, REVIEW, tgMessages, REVIEW_CORRECTION } from '../core/telegram-messages';
+import { adminMessages, OPEN_APP, REVIEW, tgMessages, REVIEW_CORRECTION } from '../core/telegram-messages';
 
 export interface CorrectionInput {
   employeeId?: string;
@@ -77,6 +77,10 @@ export class CorrectionsService {
     if (!employeeId) throw badRequest('Choose an employee.', 'EMPLOYEE_REQUIRED');
     if (user.role === 'employee' && input.employeeId && input.employeeId !== user.employeeId) throw forbidden();
     if (user.role === 'employee' && !company.rules.allowEmployeeCorrections) throw forbidden('Correction requests are turned off. Contact HR.', 'CORRECTIONS_DISABLED');
+    // Without lunch scans there is no lunch-out / lunch-in to fix.
+    if (user.role === 'employee' && !company.rules.allowLunchScan && (input.attendanceType === 'lunch_out' || input.attendanceType === 'lunch_in')) {
+      throw badRequest('Lunch scans are not used. Choose check-in or check-out.', 'LUNCH_SCAN_OFF');
+    }
     await this.checkEmployee(user, employeeId);
 
     const today = this.ctx.now(company.timezone).date;
@@ -100,7 +104,7 @@ export class CorrectionsService {
     );
     await this.audit.log({ companyId, userId: user.id, action: 'request', module: 'attendance_corrections', recordId: r.id, newValue: { employeeId, ...input }, ip });
     const out = await this.get(user, r.id);
-    if (user.role === 'employee') {
+    if (employeeId === user.employeeId) {
       const emp = await this.db.one('SELECT name, employee_code, department_id, branch_id FROM employees WHERE id = $1', [employeeId]);
       const msg = adminMessages.newCorrection(emp.name, emp.employee_code, input.workDate, input.attendanceType, out.requestedTime, input.reason.trim());
       this.telegram.alertAdmins(companyId, 'requests', emp.department_id, msg, [REVIEW]);
@@ -112,6 +116,7 @@ export class CorrectionsService {
   /** HR enters a correction directly: requested and approved in one step (still audited). */
   async manual(user: AuthUser, input: CorrectionInput, ip: string) {
     await this.ctx.assertPayrollOpen(user.companyId!, [input.workDate]);
+    if (user.employeeId && (input.employeeId ?? user.employeeId) === user.employeeId) throw forbidden('You cannot approve your own correction.', 'OWN_REQUEST');
     const created = await this.request(user, input, ip);
     return this.review(user, created.id, 'approve', 'Entered by HR', ip);
   }
@@ -120,7 +125,7 @@ export class CorrectionsService {
     const { timezone } = await this.ctx.get(user.companyId!);
     const w = new Where().add('c.company_id = ?', user.companyId).add('c.id = ?', id);
     if (user.role === 'employee') w.add('c.employee_id = ?', user.employeeId);
-    else scopeEmployees(w, user);
+    else scopeEmployees(w, user, 'e', true);
     const r = await this.db.maybeOne(`${SELECT} ${w}`, w.params);
     if (!r) throw notFound('Correction request');
     return mapCorrection(r, timezone);
@@ -128,7 +133,7 @@ export class CorrectionsService {
 
   private async checkEmployee(user: AuthUser, employeeId: string, tx: Queryable = this.db) {
     const w = new Where().add('e.company_id = ?', user.companyId).add('e.id = ?', employeeId);
-    if (user.role !== 'employee') scopeEmployees(w, user);
+    if (user.role !== 'employee') scopeEmployees(w, user, 'e', true);
     const e = await tx.maybeOne(`SELECT e.id, e.schedule_id FROM employees e ${w}`, w.params);
     if (!e) throw notFound('Employee');
     return e;
@@ -141,6 +146,7 @@ export class CorrectionsService {
       const c = await tx.maybeOne(`SELECT * FROM attendance_corrections WHERE company_id = $1 AND id = $2 FOR UPDATE`, [companyId, id]);
       if (!c) throw notFound('Correction request');
       if (c.status !== 'pending') throw badRequest('This request was already handled.', 'ALREADY_REVIEWED');
+      if (c.employee_id === user.employeeId) throw forbidden('You cannot approve your own correction.', 'OWN_REQUEST');
       if (decision === 'approve') await this.ctx.assertPayrollOpen(companyId, [c.work_date], tx);
       const emp = await this.checkEmployee(user, c.employee_id, tx);
 
@@ -176,7 +182,7 @@ export class CorrectionsService {
     });
     const out = await this.get(user, id);
     // HR entering a correction directly does not need a message about it.
-    if (note !== 'Entered by HR') this.telegram.notifyEmployee(out.employeeId, tgMessages.correction(decision, out.workDate, out.type, note));
+    if (note !== 'Entered by HR') this.telegram.notifyEmployee(out.employeeId, tgMessages.correction(decision, out.workDate, out.type, note, out.requestedTime), [OPEN_APP]);
     return out;
   }
 

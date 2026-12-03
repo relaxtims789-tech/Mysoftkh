@@ -36,7 +36,11 @@ export function PayslipView({ line, currency, exchangeRate, showEmployer }: { li
           <Row label={t('Unpaid days')} minus value={l.absenceDeduction}
             hint={`${l.unpaidDays} × ${money(l.dailyRate, currency)} (${[l.days.absent && t('{n} absent', { n: l.days.absent }), l.days.unpaidLeave && t('{n} unpaid leave', { n: l.days.unpaidLeave }), l.days.notEmployed && t('{n} before start / after leaving', { n: l.days.notEmployed })].filter(Boolean).join(', ')})`} />
         )}
-        {l.lateDeduction > 0 && <Row label={t('Late / early leave')} minus value={l.lateDeduction} hint={t('{late} min late, {early} min early', { late: l.late.minutes, early: l.late.earlyMinutes })} />}
+        {l.lateDeduction > 0 && !!l.lateDaysCut && (
+          <Row label={t(l.lateChargeable > l.late.times ? 'Late / left early: {n} days' : 'Late: {n} days', { n: l.lateChargeable })} minus value={l.lateDeduction}
+            hint={t(l.lateDaysCut === 1 ? '{n} day of salary cut × {rate}' : '{n} days of salary cut × {rate}', { n: l.lateDaysCut, rate: money(l.dailyRate, currency) })} />
+        )}
+        {l.lateDeduction > 0 && !l.lateDaysCut && <Row label={t('Late / early leave')} minus value={l.lateDeduction} hint={t('{late} min late, {early} min early', { late: l.late.minutes, early: l.late.earlyMinutes })} />}
         {l.otPay > 0 && <Row label={t('Overtime')} value={l.otPay} hint={l.ot.weightedHours ? t('{h} h ({paid} paid hours)', { h: otHours.toFixed(2), paid: l.ot.weightedHours }) : t('{h} h', { h: otHours.toFixed(2) })} />}
         {l.earnings.map((e, i) => <Row key={i} label={e.name} value={e.amount} hint={e.tax === 'exempt' ? t('Tax-free') : e.tax === 'fringe' ? t('Fringe benefit') : undefined} />)}
         <div style={{ borderTop: '1px solid var(--border)', marginTop: 4 }} />

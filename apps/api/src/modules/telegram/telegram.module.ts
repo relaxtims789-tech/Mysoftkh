@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Headers, HttpCode, Injectable, Logger, Module, OnModuleDestroy, OnModuleInit, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import type { Request, Response } from 'express';
 import * as crypto from 'crypto';
 import { config } from '../../config';
@@ -9,6 +9,7 @@ import { AllowPendingPasswordChange, AuthUser, clientIp, CurrentUser, Public, re
 import { badRequest, forbidden, unauthorized } from '../../common/errors';
 import { randomToken, sha256 } from '../../common/crypto';
 import { verifyInitData, VerifiedInitData } from '../../common/telegram-init-data';
+import { verifyTelegramLogin } from '../../common/telegram-login-widget';
 import { Db } from '../../database/db.service';
 import { timeToMinutes } from '../../domain/time';
 import { AttendanceModule } from '../attendance/attendance.module';
@@ -21,16 +22,28 @@ import { CompanyContextService } from '../core/company-context.service';
 import { adminMessages, LIVE, MANAGE_APP, OPEN_APP, tgMessages } from '../core/telegram-messages';
 import { ADMIN_ALERTS, AdminAlert, Bilingual, BotKind, TelegramService } from '../core/telegram.service';
 import { TelegramGroupsController, TelegramGroupsService } from './telegram-groups';
+import { TelegramTopicsService } from './telegram-topics';
 
 const BOTS = ['staff', 'admin'] as const;
 
+class NotifyDto {
+  @IsBoolean() notify: boolean;
+}
 class InitDataDto {
   @ApiProperty({ description: 'window.Telegram.WebApp.initData' }) @IsString() @MinLength(10) @MaxLength(8192) initData: string;
   @ApiPropertyOptional({ enum: BOTS, description: 'Which bot opened the Mini App (staff = /app, admin = /manage)' }) @IsOptional() @IsIn(BOTS) bot?: BotKind;
 }
-class NotifyDto {
-  @IsBoolean() notify: boolean;
+/** What the "Log in with Telegram" button returns (Telegram Login Widget). */
+class TelegramLoginDto {
+  @ApiProperty() @IsInt() id: number;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(128) first_name?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(128) last_name?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(64) username?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(512) photo_url?: string;
+  @ApiProperty() @IsInt() auth_date: number;
+  @ApiProperty() @IsString() @Matches(/^[0-9a-f]{64}$/) hash: string;
 }
+
 class AdminAlertsDto {
   @IsOptional() @IsBoolean() notify?: boolean;
   @IsOptional() @IsArray() @ArrayMaxSize(4) @IsIn(ADMIN_ALERTS, { each: true }) alerts?: AdminAlert[];
@@ -72,12 +85,17 @@ export class TelegramAppService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
-    if (config.isTest) return;
-    this.timer = setInterval(() => {
-      const now = new Date();
-      this.sendCheckoutReminders(now).catch((e) => this.log.warn(`Reminders failed: ${(e as Error).message}`));
-      this.sendDailyAlerts(now).catch((e) => this.log.warn(`Daily alerts failed: ${(e as Error).message}`));
-    }, TICK_MS);
+    // On Vercel there is no long-lived process: Vercel Cron calls /api/cron/tick instead.
+    if (config.isTest || config.serverless) return;
+    this.timer = setInterval(() => void this.tick(), TICK_MS);
+  }
+
+  /** Check-out reminders and admin alerts (every 5 minutes on a server; from Vercel Cron on Vercel). */
+  async tick(now = new Date()) {
+    await Promise.all([
+      this.sendCheckoutReminders(now).catch((e) => this.log.warn(`Reminders failed: ${(e as Error).message}`)),
+      this.sendDailyAlerts(now).catch((e) => this.log.warn(`Daily alerts failed: ${(e as Error).message}`)),
+    ]);
   }
 
   onModuleDestroy() {
@@ -102,6 +120,30 @@ export class TelegramAppService implements OnModuleInit, OnModuleDestroy {
       const staff = await this.botUsername('staff');
       throw forbidden(`This app is for admins, HR and managers.${staff ? ` Staff use @${staff}.` : ''}`, 'TELEGRAM_ADMIN_ONLY');
     }
+  }
+
+  /** Sign-in pages: the staff bot whose "Log in with Telegram" button to show (null = not set up). */
+  async loginConfig() {
+    const token = await this.tg.botToken('staff');
+    return { botUsername: token ? await this.botUsername('staff') : null };
+  }
+
+  /** "Log in with Telegram" button on the web sign-in pages: signs in the account connected to this Telegram user. */
+  async loginWithWidget(data: TelegramLoginDto, m: { ip: string; userAgent: string }) {
+    const token = await this.tg.botToken('staff');
+    if (!token) throw badRequest('Telegram is not set up yet.', 'TELEGRAM_NOT_SET');
+    const v = verifyTelegramLogin(data, token);
+    if (!v) throw unauthorized('Telegram could not confirm this sign-in. Please try again.', 'TELEGRAM_INVALID');
+    // Each confirmation from Telegram signs in once (a copied link cannot be used again).
+    const fresh = await this.db.maybeOne(
+      `INSERT INTO used_nonces (nonce, expires_at) VALUES ($1, now() + interval '2 hours') ON CONFLICT (nonce) DO NOTHING RETURNING nonce`,
+      [`tglogin:${data.hash}`],
+    );
+    if (!fresh) throw unauthorized('This Telegram sign-in was already used. Press Log in with Telegram again.', 'TELEGRAM_USED');
+    const u = await this.db.maybeOne('SELECT id FROM users WHERE telegram_user_id = $1', [v.id]);
+    if (!u) throw unauthorized('This Telegram account is not connected yet. Sign in with your password once, then press Connect Telegram in your profile.', 'TELEGRAM_NOT_LINKED');
+    if (v.username) await this.db.query('UPDATE users SET telegram_username = $2 WHERE id = $1', [u.id, v.username]);
+    return this.auth.loginAsUser(u.id, 'telegram_login', m);
   }
 
   /** Mini App start: signs in the account linked to this Telegram user (401 TELEGRAM_NOT_LINKED when none). */
@@ -129,7 +171,8 @@ export class TelegramAppService implements OnModuleInit, OnModuleDestroy {
       return row;
     });
     const company = u.company_id ? (await this.db.maybeOne('SELECT name FROM companies WHERE id = $1', [u.company_id]))?.name : null;
-    await this.tg.sendTo(tgUser.id, tgMessages.linked(u.name, company), tgUser.language_code ?? null, [bot === 'admin' ? MANAGE_APP : OPEN_APP], bot);
+    const code = (await this.db.maybeOne('SELECT e.employee_code FROM users u JOIN employees e ON e.id = u.employee_id WHERE u.id = $1', [userId]))?.employee_code ?? null;
+    await this.tg.sendTo(tgUser.id, tgMessages.linked(u.name, company, code), tgUser.language_code ?? null, [bot === 'admin' ? MANAGE_APP : OPEN_APP], bot);
   }
 
   async link(user: AuthUser, initData: string, bot: BotKind, ip: string) {
@@ -297,7 +340,7 @@ export class TelegramAppService implements OnModuleInit, OnModuleDestroy {
       for (const e of built.employees) {
         const d = built.days.get(e.id)?.[0];
         const schedule = (e.scheduleId && built.schedules.get(e.scheduleId)) || built.schedules.get('') || null;
-        if (!d?.checkIn || d.checkOut || !schedule) continue;
+        if (!d?.checkIn || d.checkOut || !schedule || e.noScan) continue; // top management never needs to check out
         if (local.minutes < timeToMinutes(schedule.endTime) + REMIND_AFTER_MINUTES) continue;
         const ins = await this.db.maybeOne(
           'INSERT INTO telegram_reminders (employee_id, work_date) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING employee_id',
@@ -395,6 +438,24 @@ export class TelegramAuthController {
     return { accessToken: s.accessToken, expiresIn: s.expiresIn, user: await this.auth.profileFor(s.userId) };
   }
 
+  @Public()
+  @Get('login-config')
+  @ApiOperation({ summary: 'Sign-in pages: the staff bot username for the "Log in with Telegram" button (null = not set up).' })
+  loginConfig() {
+    return this.app.loginConfig();
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Post('widget')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Sign in with the "Log in with Telegram" button (Telegram Login Widget data). 401 TELEGRAM_NOT_LINKED = connect Telegram in the profile first.' })
+  async widget(@Body() dto: TelegramLoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const s = await this.app.loginWithWidget(dto, meta(req));
+    setRefreshCookie(res, s);
+    return { accessToken: s.accessToken, expiresIn: s.expiresIn, user: await this.auth.profileFor(s.userId) };
+  }
+
   @Get('status')
   @ApiBearerAuth()
   @AllowPendingPasswordChange()
@@ -487,10 +548,28 @@ export class TelegramBotController {
   }
 }
 
+/** Vercel Cron: runs the background jobs. Vercel sends "Authorization: Bearer <CRON_SECRET>". */
+@ApiTags('Telegram')
+@Controller('cron')
+export class CronController {
+  constructor(private readonly app: TelegramAppService) {}
+
+  @Public()
+  @Get('tick')
+  async tick(@Headers('authorization') authorization: string | undefined) {
+    const expected = config.cronSecret ? `Bearer ${config.cronSecret}` : null;
+    const ok = !!expected && !!authorization && authorization.length === expected.length
+      && crypto.timingSafeEqual(Buffer.from(authorization), Buffer.from(expected));
+    if (!ok) throw unauthorized();
+    await this.app.tick();
+    return { ok: true };
+  }
+}
+
 @Module({
   imports: [AuthModule, AttendanceModule],
-  controllers: [TelegramAuthController, TelegramBotController, TelegramGroupsController],
-  providers: [TelegramAppService, TelegramGroupsService],
+  controllers: [TelegramAuthController, TelegramBotController, TelegramGroupsController, CronController],
+  providers: [TelegramAppService, TelegramTopicsService, TelegramGroupsService],
   exports: [TelegramAppService],
 })
 export class TelegramModule {}

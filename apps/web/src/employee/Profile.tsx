@@ -6,6 +6,7 @@ import { deviceStatus, DeviceStatus, getDeviceKey, registerDevice } from '../lib
 import { dateTime } from '../lib/format';
 import { t, tServer } from '../lib/i18n';
 import { Icon } from '../components/Icon';
+import { GuideButton } from '../components/GuideButton';
 import { LangSwitch } from '../components/LangSwitch';
 import { tx } from '../components/PhoneHelp';
 import { Alert, Avatar, Badge, ErrorText, Loading, Switch, useAction, useLoad } from '../components/ui';
@@ -41,7 +42,7 @@ export function ProfileScreen() {
         </div>
         <div className="card">
           <div className="day-row">
-            <Icon name="settings" /><span className="grow">Language / ភាសា</span><LangSwitch className="btn sm" />
+            <Icon name="settings" /><span className="grow">Language / ភាសា</span><GuideButton app="staff" className="btn sm" /><LangSwitch className="btn sm" />
           </div>
         </div>
         <div className="card">
