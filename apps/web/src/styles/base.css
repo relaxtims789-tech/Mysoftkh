@@ -219,13 +219,18 @@ table.table { width: 100%; border-collapse: collapse; }
 .avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--primary-soft); color: var(--primary); display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12px; flex: none; overflow: hidden; }
 .avatar img { width: 100%; height: 100%; object-fit: cover; }
 .avatar.lg { width: 72px; height: 72px; font-size: 24px; }
-.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); overflow-x: auto; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .tab { padding: 9px 12px; border: 0; background: none; cursor: pointer; color: var(--text-2); font-weight: 600; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; display: inline-flex; gap: 6px; align-items: center; }
 .tab.active { color: var(--primary); border-bottom-color: var(--primary); }
 .tab .n { font-size: 11px; background: var(--surface-3); padding: 1px 6px; border-radius: 8px; color: var(--text-2); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { height: 32px; padding: 0 12px; border-radius: 16px; border: 1px solid var(--border-strong); background: var(--surface); cursor: pointer; font-weight: 600; font-size: 13px; color: var(--text-2); }
 .chip.on { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.role-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; }
+.role-choice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 10px; cursor: pointer; }
+.role-choice input { margin-top: 3px; }
+.role-choice > span { display: grid; gap: 2px; }
+.role-choice.on { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
 .kv { display: grid; grid-template-columns: 140px 1fr; gap: 8px 12px; }
 .kv dt { color: var(--text-2); font-size: 13px; }
 .kv dd { margin: 0; font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
@@ -287,3 +292,9 @@ table.table { width: 100%; border-collapse: collapse; }
 /* Khmer: taller lines so stacked vowels and subscripts are not clipped; a Khmer font first for Khmer text */
 html[lang='km'] body { line-height: 1.6; }
 html[lang='km'] .btn, html[lang='km'] .badge, html[lang='km'] .tab { line-height: 1.45; }
+
+/* "Log in with Telegram" on the sign-in pages (components/TelegramLogin.tsx) */
+.tg-login { display: flex; flex-direction: column; gap: 8px; }
+.tg-or { display: flex; align-items: center; gap: 10px; color: var(--text-3); font-size: 12px; }
+.tg-or::before, .tg-or::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.tg-widget { display: flex; justify-content: center; min-height: 44px; }

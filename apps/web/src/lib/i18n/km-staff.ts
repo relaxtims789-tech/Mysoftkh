@@ -19,7 +19,6 @@ export default {
   'once': 'ម្តង',
   'You scanned the QR at {0} ({1}). Sign in to continue.': 'អ្នកបានស្កេន QR នៅ {0} ({1})។ សូមចូលគណនីដើម្បីបន្ត។',
   'Company code': 'លេខកូដក្រុមហ៊ុន',
-  'e.g. {example}': 'ឧ. {example}',
   'Employee ID or phone number': 'លេខសម្គាល់បុគ្គលិក ឬលេខទូរស័ព្ទ',
   'e.g. {id} or {phone}': 'ឧ. {id} ឬ {phone}',
   'Password': 'ពាក្យសម្ងាត់',
@@ -33,7 +32,6 @@ export default {
   'Set your password': 'កំណត់ពាក្យសម្ងាត់របស់អ្នក',
   'Welcome, {name}. Replace your temporary password to continue.': 'សូមស្វាគមន៍ {name}។ សូមប្តូរពាក្យសម្ងាត់បណ្តោះអាសន្នរបស់អ្នក ដើម្បីបន្ត។',
   'Current password': 'ពាក្យសម្ងាត់បច្ចុប្បន្ន',
-  'Temporary password': 'ពាក្យសម្ងាត់បណ្តោះអាសន្ន',
   'New password': 'ពាក្យសម្ងាត់ថ្មី',
   'At least 8 characters with a letter and a number.': 'យ៉ាងតិច 8 តួ ដែលមានអក្សរ និងលេខ។',
   'Repeat new password': 'វាយពាក្យសម្ងាត់ថ្មីម្តងទៀត',
@@ -50,15 +48,12 @@ export default {
   'DAY OFF': 'ថ្ងៃឈប់',
   'NOT CHECKED IN': 'មិនទាន់ចុះវត្តមានចូល',
   'Refresh': 'ផ្ទុកឡើងវិញ',
-  "Your company's subscription has ended, so scanning is paused. Ask your administrator to renew it.":
-    'ការជាវរបស់ក្រុមហ៊ុនអ្នកបានផុតកំណត់ ដូច្នេះការស្កេនត្រូវបានផ្អាក។ សូមស្នើអ្នកគ្រប់គ្រងឱ្យបន្តការជាវ។',
   'CHECK IN': 'ចុះវត្តមានចូល',
   'Done {time}': 'រួចរាល់ {time}',
   'CHECK OUT': 'ចុះវត្តមានចេញ',
   'Last {time}': 'ចុងក្រោយ {time}',
   'Lunch out': 'ចេញសម្រាកថ្ងៃត្រង់',
   'Lunch in': 'ចូលវិញក្រោយសម្រាក',
-  'Scan QR instead': 'ស្កេន QR ជំនួសវិញ',
   'Your location is checked when you tap. You must be at the office.': 'ទីតាំងរបស់អ្នកត្រូវបានពិនិត្យពេលអ្នកចុច។ អ្នកត្រូវតែនៅការិយាល័យ។',
   'SCAN QR': 'ស្កេន QR',
   'Next scan:': 'ការស្កេនបន្ទាប់៖',
@@ -158,7 +153,6 @@ export default {
   "Today's attendance": 'វត្តមានថ្ងៃនេះ',
   'Schedule {start} – {end}': 'កាលវិភាគការងារ {start} – {end}',
   'lunch {start}–{end}': 'សម្រាកថ្ងៃត្រង់ {start}–{end}',
-  'Worked': 'បានធ្វើការ',
   'No scans yet today.': 'ថ្ងៃនេះមិនទាន់មានការស្កេនទេ។',
   'Missed a scan? Request a correction': 'ភ្លេចស្កេន? ស្នើសុំការកែតម្រូវ',
   'Reason for overtime': 'មូលហេតុនៃម៉ោងបន្ថែម',
@@ -184,7 +178,6 @@ export default {
 
   // Leave
   'Approved': 'បានអនុម័ត',
-  'Cancelled': 'បានលុបចោល',
   'Request': 'ស្នើសុំ',
   'No leave requests yet.': 'មិនទាន់មានសំណើច្បាប់ទេ។',
   '{n} day': '{n} ថ្ងៃ',
@@ -241,11 +234,7 @@ export default {
   'New phone? Ask HR to reset your device, then register the new phone here.': 'ទូរស័ព្ទថ្មី? សូមស្នើ HR ឱ្យកំណត់ឧបករណ៍របស់អ្នកឡើងវិញ រួចចុះឈ្មោះទូរស័ព្ទថ្មីនៅទីនេះ។',
   'Connected': 'បានភ្ជាប់',
   'Not connected': 'មិនទាន់ភ្ជាប់',
-  'Messages from the bot': 'សារពី bot',
-  'Check-in receipts, approvals, payslip ready and a reminder if you forget to check out.':
-    'បង្កាន់ដៃចុះវត្តមាន ការអនុម័ត ប័ណ្ណប្រាក់ខែរួចរាល់ និងការរំលឹកពេលអ្នកភ្លេចចុះវត្តមានចេញ។',
   'Telegram signs you in to this app by itself.': 'Telegram ចូលគណនីកម្មវិធីនេះឱ្យអ្នកដោយស្វ័យប្រវត្តិ។',
-  'Disconnect Telegram': 'ផ្តាច់ Telegram',
   'Connect this Telegram account': 'ភ្ជាប់គណនី Telegram នេះ',
   'Get your check-in receipts, approvals and payslips in Telegram from {0}, and open this app from Telegram without signing in.':
     'ទទួលបង្កាន់ដៃចុះវត្តមាន ការអនុម័ត និងប័ណ្ណប្រាក់ខែក្នុង Telegram ពី {0} ហើយបើកកម្មវិធីនេះពី Telegram ដោយមិនចាំបាច់ចូលគណនី។',
@@ -257,7 +246,6 @@ export default {
   // Payslips
   "No payslips yet. They appear here once HR approves the month's payroll.": 'មិនទាន់មានប័ណ្ណប្រាក់ខែទេ។ វានឹងបង្ហាញនៅទីនេះ នៅពេល HR អនុម័តប្រាក់ខែប្រចាំខែ។',
   'Gross {amount}': 'ប្រាក់ខែសរុប {amount}',
-  'Paid': 'បានបង់',
   'Payslip': 'ប័ណ្ណប្រាក់ខែ',
   'Preparing…': 'កំពុងរៀបចំ…',
   'Download PDF': 'ទាញយក PDF',
@@ -354,4 +342,55 @@ export default {
   // From the server (tServer), not yet in km-server.ts
   'Check-in was already recorded at #:#.': 'ការចុះវត្តមានចូលបានកត់ត្រារួចហើយ នៅម៉ោង #:#។',
   'Check-out was already recorded at #:#.': 'ការចុះវត្តមានចេញបានកត់ត្រារួចហើយ នៅម៉ោង #:#។',
+
+  // ---------- yearly leave allowance in hours ----------
+  'Asked as {type}: its yearly hours were used up, so it is unpaid leave.': 'បានស្នើជា {type}៖ ម៉ោងប្រចាំឆ្នាំបានប្រើអស់ ដូច្នេះជាច្បាប់គ្មានប្រាក់ឈ្នួល។',
+
+  // ---------- leave balance: special, sick certificate, maternity / paternity ----------
+  'Special leave': 'ច្បាប់ពិសេស',
+  '{n} d': '{n} ថ្ងៃ',
+  'My leave balance {year}': 'សមតុល្យច្បាប់របស់ខ្ញុំ {year}',
+  '1 day = {n} h': '១ ថ្ងៃ = {n} ម៉ោង',
+  'Used': 'បានប្រើ',
+  '{n} carried from last year': '{n} យកមកពីឆ្នាំមុន',
+  '{n} waiting for approval': '{n} កំពុងរង់ចាំការអនុម័ត',
+  'Medical certificate': 'លិខិតបញ្ជាក់ពីគ្រូពេទ្យ',
+  'No medical certificate': 'គ្មានលិខិតបញ្ជាក់ពីគ្រូពេទ្យ',
+  'Add medical certificate': 'បន្ថែមលិខិតបញ្ជាក់ពីគ្រូពេទ្យ',
+  'Medical certificate added': 'បានបន្ថែមលិខិតបញ្ជាក់ពីគ្រូពេទ្យ',
+  'Maternity / paternity leave': 'ច្បាប់មាតុភាព / បិតុភាព',
+  'Sick leave of {n} days or more: add a photo of your medical certificate. Without one, HR decides.': 'ច្បាប់ឈឺចាប់ពី {n} ថ្ងៃឡើងទៅ៖ សូមបន្ថែមរូបថតលិខិតបញ្ជាក់ពីគ្រូពេទ្យ។ បើគ្មាន ធនធានមនុស្សជាអ្នកសម្រេច។',
+  'Take photo / choose file': 'ថតរូប / ជ្រើសឯកសារ',
+  '{type}: {left} left ({hours} h).': '{type}៖ នៅសល់ {left} ({hours} ម៉ោង)។',
+  'This request: {n}, {after} left after.': 'សំណើនេះ៖ {n} នៅសល់ {after} បន្ទាប់ពីនេះ។',
+  'This request needs {n}: not enough left.': 'សំណើនេះត្រូវការ {n}៖ នៅសល់មិនគ្រប់គ្រាន់។',
+  'This request needs {n}: not enough left, so it will be saved as unpaid leave.': 'សំណើនេះត្រូវការ {n}៖ នៅសល់មិនគ្រប់គ្រាន់ ដូច្នេះនឹងរក្សាទុកជាច្បាប់គ្មានប្រាក់ឈ្នួល។',
+
+  // ---------- four leave types: own balances ----------
+  'Balance leave': 'សមតុល្យច្បាប់',
+  'Balance used': 'សមតុល្យបានប្រើ',
+  'Balance remain': 'សមតុល្យនៅសល់',
+
+  // ---------- leave TOTAL ----------
+  'TOTAL': 'សរុប',
+
+  // ---------- monthly leave limit ----------
+  'max {n} d / month': 'អតិបរមា {n} ថ្ងៃ / ខែ',
+  'Monthly limit: at most {max} days of {type} a month. In {month}: {used} days taken or waiting.': 'ដែនកំណត់ប្រចាំខែ៖ {type} អតិបរមា {max} ថ្ងៃក្នុងមួយខែ។ ក្នុងខែ {month}៖ បានប្រើ ឬកំពុងរង់ចាំ {used} ថ្ងៃ។',
+
+  // ---------- leave balance for approvers / home ----------
+  '{type}: {left} left of {total}': '{type}៖ នៅសល់ {left} ក្នុងចំណោម {total}',
+  '{type}: {n} d': '{type}៖ {n} ថ្ងៃ',
+  'TOTAL {left} left of {total}': 'សរុប នៅសល់ {left} ក្នុងចំណោម {total}',
+  'of {n}': 'ក្នុងចំណោម {n}',
+
+  // ---------- department minimum staff at work ----------
+  '{dept} at work if approved': '{dept} នៅធ្វើការ ប្រសិនបើអនុម័ត',
+  '{date} {n} of {total}': '{date} {n} នាក់ ក្នុងចំណោម {total}',
+  'minimum {n}': 'អប្បបរមា {n}',
+  '{dept} needs at least {min} staff at work. On {date}, {away} of {total} are already on leave, so no one else can take leave that day. Choose other dates.': '{dept} ត្រូវការបុគ្គលិកយ៉ាងហោចណាស់ {min} នាក់នៅធ្វើការ។ នៅ {date} មាន {away} នាក់ ក្នុងចំណោម {total} នាក់ ឈប់ច្បាប់រួចហើយ ដូច្នេះគ្មាននរណាម្នាក់ទៀតអាចឈប់ច្បាប់ថ្ងៃនោះបានទេ។ សូមជ្រើសថ្ងៃផ្សេង។',
+
+  // ---------- leave balance option 1 / 2 ----------
+  "Yearly total": "សរុបប្រចាំឆ្នាំ",
+  "{type} used": "{type} បានប្រើ",
 } as Record<string, string>;

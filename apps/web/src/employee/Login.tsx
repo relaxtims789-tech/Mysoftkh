@@ -10,6 +10,7 @@ import { BrandLockup } from '../components/Brand';
 import { LangSwitch } from '../components/LangSwitch';
 import { DemoLoginCard } from '../components/Demo';
 import { useDemo } from '../lib/demo';
+import { TelegramLoginButton } from '../components/TelegramLogin';
 import { isMiniApp, requestWriteAccess, telegramInitData } from '../lib/telegram';
 
 function remembered(key: string) {
@@ -37,6 +38,14 @@ export function PasswordInput({ value, onChange, autoComplete, id, placeholder }
       </button>
     </div>
   );
+}
+
+/** The return address without the data Telegram adds after "Log in with Telegram" (id, hash...). */
+function withoutTelegramFields(path: string): string {
+  const [p, query = ''] = path.split('?');
+  const q = new URLSearchParams(query);
+  for (const k of ['id', 'first_name', 'last_name', 'username', 'photo_url', 'auth_date', 'hash']) q.delete(k);
+  return q.toString() ? `${p}?${q}` : p;
 }
 
 /** Employee sign-in: company code (remembered), employee ID, password. */
@@ -95,6 +104,7 @@ export function LoginScreen({ next, scanToken }: { next?: string; scanToken?: st
       </Field>
       <ErrorText error={error} />
       <button className="btn primary lg block" disabled={busy}>{busy ? t('Signing in…') : t('Sign in')}</button>
+      <TelegramLoginButton onSignedIn={(s) => { if (!s.user.employee && s.user.role !== 'employee') navigate('/admin', { replace: true }); else if (next) navigate(withoutTelegramFields(next), { replace: true }); }} />
       <p className="faint small center">{t('Forgot your password? Ask HR to reset it.')} · <a href="/admin">{t('Staff sign-in')}</a></p>
     </form>
   );

@@ -19,9 +19,12 @@
     "dev": "node tools/run.mjs dev",
     "db": "node tools/run.mjs db",
     "seed": "node tools/run.mjs seed",
+    "reset-superadmin": "node tools/run.mjs reset-superadmin",
     "reset-demo": "node tools/run.mjs reset",
     "build": "npm run build -w apps/api && npm run build -w apps/web",
     "test": "npm test -w apps/api",
-    "package": "node tools/package.mjs"
+    "package": "node tools/package.mjs",
+    "demo": "node tools/demo.mjs",
+    "demo-reset": "node tools/demo.mjs --reset"
   }
 }

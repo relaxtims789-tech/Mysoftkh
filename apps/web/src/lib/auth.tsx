@@ -27,6 +27,7 @@ export function useAuth() {
 
 export const isStaff = (u: Me | null) => !!u && u.role !== 'employee';
 export const isAdmin = (u: Me | null) => !!u && ['super_admin', 'company_admin', 'hr'].includes(u.role);
+export const isSuperAdmin = (u: Me | null) => !!u && ['super_admin', 'company_admin'].includes(u.role);
 export const ROLE_LABEL: Record<string, string> = {
   super_admin: 'Super admin', company_admin: 'Company admin', hr: 'HR', manager: 'Manager', employee: 'Employee',
 };

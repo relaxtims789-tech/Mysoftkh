@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Req
 import { ApiBearerAuth, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
 import type { Request } from 'express';
-import { ADMIN_ROLES, AuthUser, clientIp, CurrentUser, requireCompany, Roles } from '../../common/auth';
+import { ApiKeyRead, ADMIN_ROLES, AuthUser, clientIp, CurrentUser, requireCompany, Roles } from '../../common/auth';
 import { ATTENDANCE_TYPES, AttendanceType } from '../../domain/punch-rules';
 import { isIsoDate } from '../../domain/time';
 import { badRequest } from '../../common/errors';
@@ -33,6 +33,7 @@ export class CorrectionsController {
   constructor(private readonly corrections: CorrectionsService) {}
 
   @Get()
+  @ApiKeyRead()
   @ApiOperation({ summary: 'Correction requests (employees see their own).' })
   list(@CurrentUser() u: AuthUser, @Query('status') status?: string, @Query('employeeId') employeeId?: string, @Query('mine') mine?: string) {
     requireCompany(u);

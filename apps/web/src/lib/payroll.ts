@@ -14,6 +14,8 @@ export interface PayLine {
   late: { minutes: number; earlyMinutes: number; times: number; earlyTimes: number };
   ot: { workDayHours: number; dayOffHours: number; holidayHours: number; weightedHours: number; pendingDays: number };
   salary: number; dailyRate: number; unpaidDays: number; absenceDeduction: number; basePay: number; lateChargeable: number; lateDeduction: number;
+  /** Days of salary cut for late days; missing in months locked before that rule. */
+  lateDaysCut?: number;
   otPay: number; earnings: PayItem[]; earningsTotal: number; gross: number; taxableGross: number;
   nssf: { wageKhr: number; employeeKhr: number; employee: number; pensionEmployerKhr: number; healthKhr: number; riskKhr: number; employerKhr: number; employer: number };
   tax: { baseKhr: number; dependentsKhr: number; taxKhr: number; tax: number; resident: boolean };

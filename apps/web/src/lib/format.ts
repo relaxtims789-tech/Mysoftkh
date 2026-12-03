@@ -98,12 +98,39 @@ export const PUNCH_STATUS: Record<string, { label: string; tone: string }> = {
 
 export const FLAG_LABEL: Record<string, string> = {
   early_leave: t('Early leave'), overtime: t('Overtime'), missing_check_in: t('No check-in'), missing_check_out: t('No check-out'),
-  late_from_lunch: t('Late from lunch'), worked_on_leave: t('Worked on leave'),
+  late_from_lunch: t('Late from lunch'), worked_on_leave: t('Worked on leave'), no_scan: t('No scan needed'), hourly_leave: t('Leave by hours'),
 };
 
 export const LEAVE_TYPES: Record<string, string> = {
-  annual: t('Annual leave'), sick: t('Sick leave'), personal: t('Personal leave'), maternity: t('Maternity leave'), unpaid: t('Unpaid leave'), other: t('Other'),
+  annual: t('Annual leave'), sick: t('Sick leave'), special: t('Special leave'), personal: t('Personal leave'), maternity: t('Maternity leave'), paternity: t('Paternity leave'),
+  unpaid: t('Unpaid leave'), other: t('Other'),
 };
+
+/** Leave hours as days and hours for a work day of `perDay` hours: 102 -> "12 d 6 h", 16 -> "2 d", 2.5 -> "2.5 h". */
+export function daysHours(hours: number, perDay: number): string {
+  const sign = hours < 0 ? '-' : '';
+  const h = Math.abs(Math.round(hours * 100) / 100);
+  const pd = perDay > 0 ? perDay : 8;
+  const d = Math.floor((h + 0.001) / pd);
+  const rest = Math.round((h - d * pd) * 100) / 100;
+  if (!d) return rest > 0.01 ? sign + t('{n} h', { n: rest }) : t('{n} d', { n: 0 });
+  return sign + (rest > 0.01 ? `${t('{n} d', { n: d })} ${t('{n} h', { n: rest })}` : t('{n} d', { n: d }));
+}
+
+/** "24-Nov-2026 → 25-Nov-2026 · 2 days" or "24-Nov-2026 · 08:00–10:00 · 2 h" for a leave request. */
+export function leavePeriod(l: { startDate: string; endDate: string; days: number; startTime?: string | null; endTime?: string | null; hours?: number | null; leaveHours?: number | null }): string {
+  if (l.startTime && l.endTime) return `${shortDate(l.startDate)} · ${l.startTime}–${l.endTime} · ${t('{n} h', { n: l.hours ?? '' })}`;
+  const range = `${shortDate(l.startDate)}${l.endDate !== l.startDate ? ` → ${shortDate(l.endDate)}` : ''}`;
+  const hours = l.leaveHours != null ? ` · ${t('{n} h', { n: Math.round(l.leaveHours * 100) / 100 })}` : '';
+  return `${range} · ${t(Number(l.days) === 1 ? '{n} day' : '{n} days', { n: Number(l.days) })}${hours}`;
+}
+
+/** Days and hours together: 104 h of 8 h days -> "13 d · 104 h". */
+export function daysAndHours(hours: number, perDay: number): string {
+  const h = t('{n} h', { n: Math.round(hours * 100) / 100 });
+  // Under one day the days part is already in hours: "4 h", not "4 h · 4 h".
+  return Math.abs(hours) + 0.001 < (perDay > 0 ? perDay : 8) ? h : `${daysHours(hours, perDay)} · ${h}`;
+}
 
 export const TYPE_LABEL: Record<string, string> = { check_in: t('Check-in'), lunch_out: t('Lunch-out'), lunch_in: t('Lunch-in'), check_out: t('Check-out') };
 

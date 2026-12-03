@@ -21,7 +21,13 @@ export interface OtRule {
 export interface OtPolicy {
   requiresApproval: boolean;
   currency: string;
-  /** Monthly salary / this = hourly rate (e.g. 26 days x 8 h = 208). */
+  /** Hours of one work day. */
+  hoursPerDay: number;
+  /** From Payroll settings: a fixed number of days per month, or each employee's work days in the month. */
+  daysBasis: 'fixed' | 'schedule';
+  /** Payroll's days per month (also used when a month has no scheduled work days). */
+  daysPerMonth: number;
+  /** Monthly salary / this = hourly rate: days per month x hours per day (e.g. 26 x 8 = 208). */
   monthlyHours: number;
   workDay: OtRule;
   dayOff: OtRule;
@@ -31,6 +37,9 @@ export interface OtPolicy {
 export const DEFAULT_OT_POLICY: OtPolicy = {
   requiresApproval: false,
   currency: 'USD',
+  hoursPerDay: 8,
+  daysBasis: 'fixed',
+  daysPerMonth: 26,
   monthlyHours: 208,
   workDay: { mode: 'multiplier', value: 1.5, minHours: 0 },
   dayOff: { mode: 'multiplier', value: 2, minHours: 0 },

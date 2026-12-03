@@ -19,6 +19,12 @@ export interface TaxBracket {
   rate: number;
 }
 
+/** per_days: from this many late days in the month, this many days of salary are cut. */
+export interface LateStep {
+  late: number;
+  cut: number;
+}
+
 export interface PayrollRules {
   currency: string;
   baseFromAttendance: boolean;
@@ -26,12 +32,16 @@ export interface PayrollRules {
   fixedDays: number;
   unpaidLeaveTypes: string[];
   lateDeduction: boolean;
-  lateMode: 'per_minute' | 'per_time';
+  lateMode: 'per_minute' | 'per_time' | 'per_days';
   /** per_minute: multiplier of the per-minute rate. per_time: amount per late / early time. */
   lateValue: number;
   /** Free minutes (per_minute) or free times (per_time) each month. */
   lateFree: number;
   includeEarlyLeave: boolean;
+  /** per_days only. */
+  lateSteps: LateStep[];
+  /** per_days: after the last step, 1 more day for every N more late days (0 = no more). */
+  lateRepeat: number;
   overtime: boolean;
   allowances: boolean;
   deductions: boolean;
@@ -71,6 +81,8 @@ export const DEFAULT_PAYROLL_RULES: PayrollRules = {
   lateValue: 1,
   lateFree: 0,
   includeEarlyLeave: true,
+  lateSteps: [{ late: 3, cut: 1 }, { late: 6, cut: 2 }],
+  lateRepeat: 3,
   overtime: true,
   allowances: true,
   deductions: true,
@@ -110,6 +122,8 @@ export interface PayInput {
   earlyMinutes: number;
   lateTimes: number;
   earlyTimes: number;
+  /** Days late or left early; a day with both counts once. */
+  lateOrEarlyDays: number;
   otPay: number | null;
   earnings: PayItem[];
   deductions: PayItem[];
@@ -127,6 +141,8 @@ export interface PayResult {
   basePay: number;
   lateChargeable: number;
   lateDeduction: number;
+  /** Days of salary cut for late days (per_days only). */
+  lateDaysCut: number;
   otPay: number;
   earnings: PayItem[];
   earningsTotal: number;
@@ -171,6 +187,15 @@ export function nssfWage(wageKhr: number, rules: Pick<PayrollRules, 'nssfMinWage
   return Math.min(Math.max(Math.round(wageKhr), rules.nssfMinWage), rules.nssfMaxWage);
 }
 
+/** Days of salary cut for this many late days in a month. */
+export function lateDaysCut(lateDays: number, steps: LateStep[], repeat: number): number {
+  const sorted = [...steps].sort((a, b) => a.late - b.late);
+  const reached = sorted.filter((s) => lateDays >= s.late);
+  if (!reached.length) return 0;
+  const step = reached[reached.length - 1];
+  return step.cut + (repeat > 0 && reached.length === sorted.length ? Math.floor((lateDays - step.late) / repeat) : 0);
+}
+
 /** Tax and NSSF need riel: they only apply to companies paying in USD or KHR. */
 export const supportsKhTax = (currency: string) => currency === 'USD' || currency === 'KHR';
 
@@ -190,11 +215,16 @@ export function computePay(input: PayInput, rules: PayrollRules, exchangeRate: n
 
   let lateChargeable = 0;
   let lateDeduction = 0;
+  let daysCut = 0;
   if (rules.lateDeduction) {
     if (rules.lateMode === 'per_minute') {
       lateChargeable = Math.max(0, input.lateMinutes + (rules.includeEarlyLeave ? input.earlyMinutes : 0) - rules.lateFree);
       if (lateChargeable > 0 && input.hourlyRate == null) warnings.push('Late minutes not deducted: no salary or hourly rate');
       else lateDeduction = (lateChargeable * (input.hourlyRate ?? 0) / 60) * rules.lateValue;
+    } else if (rules.lateMode === 'per_days') {
+      lateChargeable = rules.includeEarlyLeave ? input.lateOrEarlyDays : input.lateTimes;
+      daysCut = lateDaysCut(lateChargeable, rules.lateSteps ?? [], rules.lateRepeat ?? 0);
+      lateDeduction = daysCut * dailyRate;
     } else {
       lateChargeable = Math.max(0, input.lateTimes + (rules.includeEarlyLeave ? input.earlyTimes : 0) - rules.lateFree);
       lateDeduction = lateChargeable * rules.lateValue;
@@ -256,7 +286,7 @@ export function computePay(input: PayInput, rules: PayrollRules, exchangeRate: n
   if (net < 0) warnings.push('Deductions are more than the pay for this month');
 
   return {
-    salary, dailyRate: round2(dailyRate), unpaidDays, absenceDeduction, basePay, lateChargeable, lateDeduction, otPay, earnings, earningsTotal,
+    salary, dailyRate: round2(dailyRate), unpaidDays, absenceDeduction, basePay, lateChargeable, lateDeduction, lateDaysCut: daysCut, otPay, earnings, earningsTotal,
     gross, taxableGross, nssf, tax, fringe, deductions, deductionsTotal, advances, advancesTotal, totalDeductions, net,
     netKhr: Math.round(toKhr(net)), employerCost: round2(nssf.employer + fringe.tax), warnings,
   };

@@ -6,7 +6,9 @@ import { isAdmin, ROLE_LABEL, useAuth } from '../lib/auth';
 import { lang, t } from '../lib/i18n';
 import { Icon, IconName } from '../components/Icon';
 import { APP_NAME, BrandLockup } from '../components/Brand';
+import { GuideButton } from '../components/GuideButton';
 import { LangSwitch } from '../components/LangSwitch';
+import { TelegramLoginButton } from '../components/TelegramLogin';
 import { Alert, Avatar, ErrorText, Field, Loading, useAction } from '../components/ui';
 import { ChangePassword, PasswordInput } from '../employee/Login';
 import { usePolling } from './shared';
@@ -14,18 +16,15 @@ import { Dashboard } from './Dashboard';
 import { LiveAttendance } from './Live';
 import { Employees } from './Employees';
 import { EmployeeDetail } from './EmployeeDetail';
-import { Branches } from './Branches';
-import { QrCodes } from './QrCodes';
-import { QrPrint } from './QrPrint';
-import { Schedules } from './Schedules';
-import { Holidays, Organization } from './Org';
 import { Devices } from './Devices';
+import { Organization } from './Org';
+import { QrPrint } from './QrPrint';
 import { CorrectionsAdmin, LeaveAdmin } from './Requests';
+import { LeaveBalancePage } from './LeaveBalance';
 import { OvertimeAdmin } from './Overtime';
 import { PayrollHome, PayrollRunPage } from './Payroll';
 import { Reports } from './Reports';
 import { RejectedScans } from './Rejected';
-import { Users } from './Users';
 import { Settings } from './Settings';
 import { AuditLog } from './Audit';
 import { Companies } from './Companies';
@@ -75,6 +74,7 @@ function StaffLogin() {
           </Field>
           <ErrorText error={error} />
           <button className="btn primary lg block" disabled={busy}>{busy ? t('Signing in…') : t('Sign in')}</button>
+          <TelegramLoginButton onSignedIn={() => undefined} />
           <p className="faint small center">{t('Employees: use the')} <a href="/app">{t('attendance app')}</a>{lang === 'km' ? '។' : '.'}</p>
           <div className="center"><LangSwitch /></div>
         </form>
@@ -199,23 +199,17 @@ function Layout({ children }: { children: ReactNode }) {
         { title: t('Overview'), items: [
           { to: '/admin', label: t('Dashboard'), icon: 'chart', end: true },
           { to: '/admin/live', label: t('Live attendance'), icon: 'clock' },
-        ] },
-        { title: t('People'), items: [
           { to: '/admin/employees', label: t('Employees'), icon: 'users' },
-          { to: '/admin/devices', label: t('Phones'), icon: 'phone', count: pending.devices },
-          { to: '/admin/users', label: t('Staff accounts'), icon: 'shield', show: admin },
-          { to: '/admin/organization', label: t('Departments & positions'), icon: 'layers', show: admin },
-        ] },
-        { title: t('Workplace'), items: [
-          { to: '/admin/branches', label: t('Branches'), icon: 'building' },
-          { to: '/admin/qr', label: t('QR codes'), icon: 'qr', show: admin },
-          { to: '/admin/schedules', label: t('Work schedules'), icon: 'calendar' },
-          { to: '/admin/holidays', label: t('Holidays'), icon: 'sun' },
         ] },
         { title: t('Requests'), items: [
           { to: '/admin/corrections', label: t('Corrections'), icon: 'wrench', count: pending.corrections },
           { to: '/admin/leave', label: t('Leave'), icon: 'leave', count: pending.leave },
+          { to: '/admin/leave-balance', label: t('Leave balance'), icon: 'calendar' },
           { to: '/admin/overtime', label: t('Overtime'), icon: 'clock', count: pending.overtime },
+        ] },
+        { title: t('People'), items: [
+          { to: '/admin/devices', label: t('Phones'), icon: 'phone', count: pending.devices },
+          { to: '/admin/organization', label: t('Departments & positions'), icon: 'layers', show: admin },
         ] },
         { title: t('Payroll'), items: [
           { to: '/admin/payroll', label: t('Payroll'), icon: 'money', show: admin },
@@ -226,7 +220,7 @@ function Layout({ children }: { children: ReactNode }) {
         ] },
         { title: t('Administration'), items: [
           { to: '/admin/billing', label: t('Billing & plan'), icon: 'money', show: user?.role === 'company_admin' || isSuper },
-          { to: '/admin/settings', label: t('Settings'), icon: 'settings', show: admin },
+          { to: '/admin/settings', label: t('Settings'), icon: 'settings' },
           { to: '/admin/audit', label: t('Audit log'), icon: 'list', show: admin },
         ] },
         { title: t('Help'), items: [
@@ -272,6 +266,7 @@ function Layout({ children }: { children: ReactNode }) {
           {isSuper && <CompanySwitcher />}
           <div className="grow" />
           {hasCompany && <NavLink to="/admin/guides" className="btn sm guide-top-btn"><Icon name="book" size={15} /><span className="hide-sm">{t('Guidelines')}</span></NavLink>}
+          {hasCompany && <GuideButton app="admin" />}
           <LangSwitch />
           <UserMenu />
         </header>
@@ -283,6 +278,13 @@ function Layout({ children }: { children: ReactNode }) {
       </div>
     </div>
   );
+}
+
+/** Pages that moved into Settings: old links open the right tab there. */
+function ToSettings({ tab }: { tab: string }) {
+  const params = new URLSearchParams(useLocation().search);
+  params.set('tab', tab);
+  return <Navigate to={`/admin/settings?${params}`} replace />;
 }
 
 export default function AdminApp() {
@@ -316,15 +318,13 @@ export default function AdminApp() {
         <Route path="live" element={<LiveAttendance />} />
         <Route path="employees" element={<Employees />} />
         <Route path="employees/:id" element={<EmployeeDetail />} />
+        <Route path="users" element={<Navigate to="/admin/employees" replace />} />
         <Route path="devices" element={<Devices />} />
-        <Route path="users" element={<Users />} />
-        <Route path="organization" element={<Organization />} />
-        <Route path="branches" element={<Branches />} />
-        <Route path="qr" element={<QrCodes />} />
-        <Route path="schedules" element={<Schedules />} />
-        <Route path="holidays" element={<Holidays />} />
+        {isAdmin(user) && <Route path="organization" element={<Organization />} />}
+        {['branches', 'qr', 'schedules', 'holidays'].map((p) => <Route key={p} path={p} element={<ToSettings tab={p} />} />)}
         <Route path="corrections" element={<CorrectionsAdmin />} />
         <Route path="leave" element={<LeaveAdmin />} />
+        <Route path="leave-balance" element={<LeaveBalancePage />} />
         <Route path="overtime" element={<OvertimeAdmin />} />
         <Route path="payroll" element={<PayrollHome />} />
         <Route path="payroll/:month" element={<PayrollRunPage />} />

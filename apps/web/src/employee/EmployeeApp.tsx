@@ -10,6 +10,7 @@ import { Home } from './Home';
 import { ScanFlow } from './Scan';
 import { HistoryScreen, TodayScreen } from './History';
 import { LeaveScreen, NewLeaveScreen } from './Leave';
+import { ApprovalsScreen } from './Approvals';
 import { CorrectionsScreen } from './Corrections';
 import { DeviceScreen, ProfileScreen } from './Profile';
 import { PhoneCheckScreen } from './PhoneCheck';
@@ -101,6 +102,7 @@ export function EmployeeApp({ scanEntry }: { scanEntry?: boolean }) {
       <Route path="history" element={<Shell><HistoryScreen /></Shell>} />
       <Route path="leave" element={<Shell><LeaveScreen /></Shell>} />
       <Route path="leave/new" element={<Shell nav={false}><NewLeaveScreen /></Shell>} />
+      <Route path="approvals" element={<Shell><ApprovalsScreen /></Shell>} />
       <Route path="corrections" element={<Shell><CorrectionsScreen /></Shell>} />
       <Route path="profile" element={<Shell><ProfileScreen /></Shell>} />
       <Route path="device" element={<Shell><DeviceScreen /></Shell>} />

@@ -5,7 +5,7 @@ import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
 import type { Request } from 'express';
-import { AuthUser, clientIp, CurrentUser, requireCompany, Roles, STAFF_ROLES } from '../../common/auth';
+import { ApiKeyRead, AuthUser, clientIp, CurrentUser, requireCompany, Roles, STAFF_ROLES } from '../../common/auth';
 import { badRequest } from '../../common/errors';
 import { isIsoDate, addDays, daysBetween } from '../../domain/time';
 import { AttendanceModule } from '../attendance/attendance.module';
@@ -26,7 +26,7 @@ class DayRuleDto {
 class PolicyDto {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() requiresApproval?: boolean;
   @ApiPropertyOptional({ enum: ['USD', 'KHR', 'THB', 'VND'] }) @IsOptional() @IsIn(['USD', 'KHR', 'THB', 'VND']) currency?: string;
-  @ApiPropertyOptional({ example: 208, description: 'Monthly salary / this = hourly rate' }) @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(1) @Max(400) monthlyHours?: number;
+  @ApiPropertyOptional({ example: 8, description: "Hours of one work day; hours per month = Payroll's days per month x this" }) @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.5) @Max(24) hoursPerDay?: number;
   @ApiPropertyOptional({ type: WorkDayRuleDto }) @IsOptional() @ValidateNested() @Type(() => WorkDayRuleDto) workDay?: WorkDayRuleDto;
   @ApiPropertyOptional({ type: DayRuleDto }) @IsOptional() @ValidateNested() @Type(() => DayRuleDto) dayOff?: DayRuleDto;
   @ApiPropertyOptional({ type: DayRuleDto }) @IsOptional() @ValidateNested() @Type(() => DayRuleDto) holiday?: DayRuleDto;
@@ -78,6 +78,7 @@ export class OvertimeController {
   }
 
   @Get()
+  @ApiKeyRead()
   @Roles(...STAFF_ROLES)
   @ApiOperation({ summary: 'Days with overtime (status: pending, approved, rejected, not_required) with hours and pay.' })
   async list(@CurrentUser() u: AuthUser, @Query() q: Record<string, string>) {

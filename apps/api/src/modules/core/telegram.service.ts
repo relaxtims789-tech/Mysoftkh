@@ -22,6 +22,14 @@ export const ADMIN_ALERTS: AdminAlert[] = ['requests', 'summary', 'late_absent',
 /** What a company's Telegram group can receive. */
 export type GroupEvent = 'check_in' | 'check_out' | 'leave' | 'correction';
 export const GROUP_EVENTS: GroupEvent[] = ['check_in', 'check_out', 'leave', 'correction'];
+/** Kinds of messages a topic of a Telegram group can get; a kind no topic takes goes to General. */
+export type GroupKind = 'check_in' | 'check_out' | 'leave_staff' | 'leave_manager' | 'correction';
+export const GROUP_KINDS: GroupKind[] = ['check_in', 'check_out', 'leave_staff', 'leave_manager', 'correction'];
+/** The switch of the group each kind belongs to. */
+export const KIND_EVENT: Record<GroupKind, GroupEvent> = { check_in: 'check_in', check_out: 'check_out', leave_staff: 'leave', leave_manager: 'leave', correction: 'correction' };
+/** Leave of Manager and Top-level positions is a kind of its own. */
+export const leaveKind = (level: string | null | undefined): GroupKind => (level === 'manager' || level === 'top' ? 'leave_manager' : 'leave_staff');
+type SendableGroup = { id: string; chat_id: string | number; bot: BotKind; lang: string };
 /** A link button under a group message (Mini App buttons only work in private chats). */
 export interface TgLink { text: Bilingual; path: string }
 
@@ -135,26 +143,38 @@ export class TelegramService {
    * The company's Telegram groups that want this event (and this branch). Each group gets the text in its language;
    * a group the bot was removed from is switched off, and an upgraded group (supergroup) is followed to its new id.
    */
-  notifyGroups(companyId: string, event: GroupEvent, branchId: string | null, text: Bilingual, link?: TgLink) {
+  notifyGroups(companyId: string, event: GroupEvent, branchId: string | null, text: Bilingual, link?: TgLink, kind: string = event) {
     this.run(async () => {
       const groups = await this.db.query(
-        `SELECT id, chat_id, bot, lang FROM telegram_groups
-          WHERE company_id = $1 AND active AND $2 = ANY(events) AND (branch_id IS NULL OR branch_id = $3)`,
-        [companyId, event, branchId],
+        `SELECT g.id, g.chat_id, g.bot, g.lang, t.thread_id FROM telegram_groups g
+           LEFT JOIN telegram_group_topics t ON t.group_id = g.id AND $4 = ANY(t.gets)
+          WHERE g.company_id = $1 AND g.active AND $2 = ANY(g.events) AND (g.branch_id IS NULL OR g.branch_id = $3)`,
+        [companyId, event, branchId, kind],
       );
-      for (const g of groups) await this.sendGroup(g, text, link);
+      for (const g of groups) await this.sendGroup(g, text, link, Number(g.thread_id ?? 0));
     });
   }
 
-  /** One message to one group; returns Telegram's answer. */
-  async sendGroup(g: { id: string; chat_id: string | number; bot: BotKind; lang: string }, text: Bilingual, link?: TgLink): Promise<any> {
+  /** One message to one group (thread 0 = General); returns Telegram's answer, with `fellBack` when the topic was not usable. */
+  async sendGroup(g: SendableGroup, text: Bilingual, link?: TgLink, thread = 0): Promise<any> {
+    let fellBack = false;
     const body = (chatId: string | number) => ({
       chat_id: chatId,
+      ...(thread ? { message_thread_id: thread } : {}),
       text: g.lang === 'both' ? `${text.km}\n\n${text.en}` : pick(text, g.lang),
       disable_web_page_preview: true,
       ...(link ? { reply_markup: { inline_keyboard: [[{ text: g.lang === 'en' ? link.text.en : link.text.km, url: `${config.publicUrl.replace(/\/$/, '')}${link.path}` }]] } } : {}),
     });
     let r = await this.call('sendMessage', body(g.chat_id), g.bot);
+    // The topic was deleted or closed: the message still goes out, in General.
+    if (!r?.ok && thread && /thread not found|TOPIC_(CLOSED|DELETED|ID_INVALID)/i.test(r?.description ?? '')) {
+      if (!/CLOSED/i.test(r.description)) {
+        await this.db.query('DELETE FROM telegram_group_topics WHERE group_id = $1 AND thread_id = $2', [g.id, thread]);
+      }
+      thread = 0;
+      fellBack = true;
+      r = await this.call('sendMessage', body(g.chat_id), g.bot);
+    }
     const moved = r?.parameters?.migrate_to_chat_id;
     if (!r?.ok && moved) {
       await this.db.query('UPDATE telegram_groups SET chat_id = $2 WHERE id = $1', [g.id, moved]);
@@ -163,7 +183,7 @@ export class TelegramService {
     if (!r?.ok && /kicked|not a member|chat not found|bot was blocked|have no rights|CHAT_WRITE_FORBIDDEN|Forbidden/i.test(r?.description ?? '')) {
       await this.db.query('UPDATE telegram_groups SET active = false, status_note = $2 WHERE id = $1', [g.id, `Telegram: ${r.description}`]);
     }
-    return r;
+    return fellBack ? { ...r, fellBack } : r;
   }
 
   async adminRecipients(companyId: string, kind: AdminAlert): Promise<(AlertRecipient & { chatId: number })[]> {

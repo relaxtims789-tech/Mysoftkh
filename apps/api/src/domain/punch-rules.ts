@@ -18,6 +18,11 @@ export interface Schedule {
   graceMinutes: number;
   /** ISO weekdays 1..7 */
   workDays: number[];
+  /** When staff may check in and check out on working days (HH:MM[:SS]); empty = no limit. */
+  checkInFrom?: string | null;
+  checkInTo?: string | null;
+  checkOutFrom?: string | null;
+  checkOutTo?: string | null;
 }
 
 export interface PunchRules {
@@ -25,6 +30,8 @@ export interface PunchRules {
   allowOvertime: boolean;
   /** Overtime only counts when check-out is at least this many minutes after the end time. */
   overtimeMinMinutes: number;
+  /** Staff check out once a day on the phone. Off: a later check-out replaces the earlier one. */
+  oneCheckOut?: boolean;
 }
 
 export interface PunchEvaluation {
@@ -86,6 +93,16 @@ export interface TodayPunch {
   type: AttendanceType;
   minutes: number;
   time: Date;
+  /** qr, button, manual, correction, or a machine (zkteco, face, import). */
+  source?: string;
+}
+
+/** Machines call every later punch of the day a check-out, so theirs do not count as "already checked out". */
+const MACHINE_SOURCES = ['zkteco', 'face', 'import'];
+
+/** The check-out that closes the day on the phone (made there or by HR), if any. */
+export function finalCheckOut(today: TodayPunch[]): TodayPunch | undefined {
+  return today.filter((p) => p.type === 'check_out' && !MACHINE_SOURCES.includes(p.source ?? '')).pop();
 }
 
 /**
@@ -129,10 +146,46 @@ export function validateScanType(type: AttendanceType, today: TodayPunch[], rule
       if (type === 'lunch_in' && !first('lunch_out')) return { code: 'LUNCH_NOT_STARTED', message: 'Lunch-out was not recorded.' };
       return null;
     }
-    case 'check_out':
-      // A later check-out replaces the earlier one in the day summary (last out counts), so it is allowed.
-      return null;
+    case 'check_out': {
+      const done = rules.oneCheckOut ? finalCheckOut(today) : undefined;
+      return done ? { code: 'ALREADY_CHECKED_OUT', message: `You already checked out today at ${fmt(done.time)}.` } : null;
+    }
   }
+}
+
+/** The check-in and check-out times that apply today (HH:MM); null = no limit. */
+export interface PunchTimes {
+  checkInFrom: string | null;
+  checkInTo: string | null;
+  checkOutFrom: string | null;
+  checkOutTo: string | null;
+}
+
+/**
+ * Limits for one day. Days off and holidays have none. With approved leave that day, coming later and leaving earlier
+ * is allowed, so only "opens" for check-in and "closes" for check-out stay. Check-out never opens before check-in does.
+ */
+export function punchTimesFor(schedule: Schedule | null, isWorkingDay: boolean, onLeave: boolean): PunchTimes | null {
+  if (!schedule || !isWorkingDay) return null;
+  const hm = (v: string | null | undefined) => (v ? v.slice(0, 5) : null);
+  const times: PunchTimes = {
+    checkInFrom: hm(schedule.checkInFrom),
+    checkInTo: onLeave ? null : hm(schedule.checkInTo),
+    checkOutFrom: (onLeave ? null : hm(schedule.checkOutFrom)) ?? hm(schedule.checkInFrom),
+    checkOutTo: hm(schedule.checkOutTo),
+  };
+  return Object.values(times).some(Boolean) ? times : null;
+}
+
+/** Is the check-in or check-out time open? Whole minutes: with 07:00 - 20:00, 07:00 and 20:00 are still allowed. */
+export function checkPunchTime(type: AttendanceType, localMinutes: number, times: PunchTimes | null): RuleViolation | null {
+  if (!times || (type !== 'check_in' && type !== 'check_out')) return null;
+  const [from, to] = type === 'check_in' ? [times.checkInFrom, times.checkInTo] : [times.checkOutFrom, times.checkOutTo];
+  const code = type === 'check_in' ? 'CHECK_IN' : 'CHECK_OUT';
+  const m = Math.floor(localMinutes);
+  if (from && m < timeToMinutes(from)) return { code: `${code}_NOT_OPEN`, message: `${TYPE_LABELS[type]} opens at ${from}.` };
+  if (to && m > timeToMinutes(to)) return { code: `${code}_CLOSED`, message: `${TYPE_LABELS[type]} closed at ${to}.` };
+  return null;
 }
 
 /** True when this check-out is before the end of the working day (the app asks the employee to confirm). */

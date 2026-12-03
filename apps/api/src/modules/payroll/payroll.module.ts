@@ -27,17 +27,24 @@ class BracketDto {
   @ApiProperty({ example: 5 }) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) rate: number;
 }
 
+class LateStepDto {
+  @ApiProperty({ example: 3, description: 'Late days in the month' }) @IsInt() @Min(1) @Max(31) late: number;
+  @ApiProperty({ example: 1, description: 'Days of salary cut' }) @IsNumber({ maxDecimalPlaces: 1 }) @Min(0.5) @Max(31) cut: number;
+}
+
 class SettingsDto {
   @IsOptional() @IsIn(['USD', 'KHR', 'THB', 'VND']) currency?: string;
   @IsOptional() @IsBoolean() baseFromAttendance?: boolean;
   @IsOptional() @IsIn(['fixed', 'schedule']) daysBasis?: 'fixed' | 'schedule';
   @IsOptional() @IsNumber({ maxDecimalPlaces: 1 }) @Min(1) @Max(31) fixedDays?: number;
-  @IsOptional() @IsArray() @IsIn(['annual', 'sick', 'personal', 'maternity', 'unpaid', 'other'], { each: true }) unpaidLeaveTypes?: string[];
+  @IsOptional() @IsArray() @IsIn(['annual', 'sick', 'special', 'personal', 'maternity', 'paternity', 'unpaid', 'other'], { each: true }) unpaidLeaveTypes?: string[];
   @IsOptional() @IsBoolean() lateDeduction?: boolean;
-  @IsOptional() @IsIn(['per_minute', 'per_time']) lateMode?: 'per_minute' | 'per_time';
+  @IsOptional() @IsIn(['per_minute', 'per_time', 'per_days']) lateMode?: 'per_minute' | 'per_time' | 'per_days';
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(1000000) lateValue?: number;
   @IsOptional() @IsInt() @Min(0) @Max(10000) lateFree?: number;
   @IsOptional() @IsBoolean() includeEarlyLeave?: boolean;
+  @ApiPropertyOptional({ type: [LateStepDto], description: 'per_days: late days -> days of salary cut' }) @IsOptional() @IsArray() @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => LateStepDto) lateSteps?: LateStepDto[];
+  @ApiPropertyOptional({ example: 3, description: 'per_days: after the last step, 1 more day for every N more late days (0 = no more)' }) @IsOptional() @IsInt() @Min(0) @Max(31) lateRepeat?: number;
   @IsOptional() @IsBoolean() overtime?: boolean;
   @IsOptional() @IsBoolean() allowances?: boolean;
   @IsOptional() @IsBoolean() deductions?: boolean;

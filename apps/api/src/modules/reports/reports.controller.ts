@@ -1,7 +1,7 @@
 import { Controller, Get, Param, Query, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { AuthUser, CurrentUser, requireCompany, Roles, STAFF_ROLES } from '../../common/auth';
+import { ApiKeyRead, AuthUser, CurrentUser, requireCompany, Roles, STAFF_ROLES } from '../../common/auth';
 import { badRequest } from '../../common/errors';
 import { toCsv, toPdf, toXlsx } from './exporters';
 import { REPORT_TYPES, ReportQuery, ReportsService, ReportType } from './reports.service';
@@ -31,6 +31,7 @@ export class ReportsController {
   constructor(private readonly reports: ReportsService) {}
 
   @Get('export')
+  @ApiKeyRead()
   @ApiOperation({ summary: 'Download a report as CSV, Excel or PDF.' })
   @ApiQuery({ name: 'type', enum: REPORT_TYPES })
   @ApiQuery({ name: 'format', enum: Object.keys(FORMATS) })
@@ -49,6 +50,7 @@ export class ReportsController {
   }
 
   @Get(':type')
+  @ApiKeyRead()
   @ApiOperation({ summary: 'Report as JSON: daily, monthly, employee, department, branch, late, absent, early-leave, overtime, leave, exceptions.' })
   @ApiQuery({ name: 'date', required: false, description: 'daily: YYYY-MM-DD (default today)' })
   @ApiQuery({ name: 'month', required: false, description: 'YYYY-MM (instead of from/to)' })

@@ -63,6 +63,22 @@ npm test
 and seeds again. `dev` gives hot reload on http://localhost:5173. `npm test` runs unit and integration tests against a
 throw-away PostgreSQL.
 
+### 6-month demo (this PC only)
+
+```bash
+npm run demo
+```
+```bash
+npm run demo-reset
+```
+
+`demo` starts a separate demo on http://localhost:3390 with its own database (port 54350, folder `data/demo`), so
+your normal local data on port 3300 is not touched. The first start loads 6 months of sample data: 120 employees,
+attendance, leave of every type and status (half days, by hours, sick certificates, maternity / paternity), leave
+allowances with monthly limits, department minimum staff, Manager / Top-level positions, overtime approvals, and
+payroll (the last 5 months paid, the last month approved). Sign-ins are in `data/demo/storage/demo-logins.txt`
+(password `Demo@1234`). `demo-reset` wipes the demo and loads it again. It only runs against a database on this PC.
+
 ## Putting it on the internet
 
 Follow **[docs/DEPLOY.md](docs/DEPLOY.md)**. In short: point a domain at a VPS, run `npm run package`, upload
@@ -131,7 +147,8 @@ period** and working days. With start 08:00, late after 15 min, end 17:00 and gr
 | Holiday / day off / approved leave | Holiday / Day off / Leave; work on those days counts as overtime |
 
 The app chooses check-in, lunch-out, lunch-in or check-out automatically from what is already recorded today (lunch
-scans are optional per company). The last check-out of the day counts.
+scans are optional per company). The last check-out of the day counts. With the company rule
+**One check-out a day** (off by default), staff check out once a day on the phone; fingerprint machines may send more.
 
 ## Features
 
@@ -159,6 +176,9 @@ in as `DemoCompany` / `democompany123456` (staff app: company code `DemoCompany`
 sign-ins cannot be changed or locked. Set-up: docs/DEPLOY.md section 11. Code: `apps/api/src/database/demo-data.ts`,
 `apps/api/src/modules/demo`.
 
+**Guide:** a Guide button next to the language switch explains every page in simple steps, in English and Khmer.
+The texts are in `apps/web/src/guide/topics.ts`.
+
 **Admin dashboard (`/admin`):**
 - **Dashboard:** total, present, late, absent, leave, checked out and overtime counts, a 14-day trend, departments and
   the latest scans, refreshing every 30 seconds.
@@ -170,14 +190,15 @@ sign-ins cannot be changed or locked. Set-up: docs/DEPLOY.md section 11. Code: `
 - **QR codes:** create, regenerate, disable/enable, download PNG, print as an A4 poster or a 10×15 cm stand.
 - **Schedules, holidays, departments and positions.**
 - **Corrections, leave and overtime:** approve or reject (overtime: all or fewer minutes), each with an audit entry.
-- **Payroll:** monthly runs from salary and attendance (unpaid absence and leave, late deduction), approved overtime,
+- **Payroll:** monthly runs from salary and attendance (unpaid absence and leave, late deduction by minutes, times or late days), approved overtime,
   monthly allowances, one-off bonuses and deductions, salary advances repaid in instalments, Cambodian Tax on Salary
   (in riel, with dependants) and NSSF. Every item can be switched on or off. Draft → approved (locked) → paid; only a
   company admin approves or unlocks. Payroll Excel, bank transfer list and PDF payslips; staff see payslips on their phone.
 - **Reports:** daily, monthly (payroll summary), employee, department, branch, late, absent, early leave, overtime,
   leave and exceptions. Each can be viewed on screen or exported to **Excel, CSV or PDF**.
-- **Rejected scans log, staff accounts, settings (rules, logo, time zone, API keys) and audit log.**
+- **Rejected scans log, settings (rules, logo, time zone, API keys) and audit log.**
 - **Companies (super admin):** create companies with their first admin, and suspend or reactivate them.
+- **One account per person:** the role (Employee, Manager, HR, Company admin) is set on the employee by a Company admin.
 
 **Roles:**
 
@@ -189,9 +210,13 @@ sign-ins cannot be changed or locked. Set-up: docs/DEPLOY.md section 11. Code: `
 | Manager | Views their departments, approves their departments' leave |
 | Employee | Own attendance, profile, leave and corrections only |
 
-**Integrations:** ZKTeco terminals (through a bridge), face recognition, and HR or payroll systems push punches to
-`POST /api/integrations/punches` with an API key. They land in the **same `attendance` table** with a different
-`source`, and are de-duplicated by `externalId`. See `docs/API.md`.
+**Integrations:** API keys (Admin → Settings → Integrations) have two permissions. **Send attendance**: ZKTeco terminals
+(through a bridge), face recognition, and HR or payroll systems push punches to `POST /api/integrations/punches`; they
+land in the **same `attendance` table** with a different `source`, and are de-duplicated by `externalId`.
+**Read data**: payroll, accounting or ERP systems read employees, attendance, leave, overtime and reports (read-only).
+The API reference with "Try it out" is at `/api/docs`. See `docs/API.md`.
+**ZKTeco fingerprint machines (e.g. B3-C):** a ready bridge program for an office PC is in `tools/zkteco-bridge` (step-by-step
+guide in its README.md). Machine user ID 16 matches Employee ID 016.
 
 ## Configuration (environment variables)
 
@@ -202,7 +227,7 @@ sign-ins cannot be changed or locked. Set-up: docs/DEPLOY.md section 11. Code: `
 | `JWT_SECRET` | generated into `data/secret.key` | Required in production (32+ characters) |
 | `PORT` | `3200` | |
 | `STORAGE_DIR` | `data/` | Logos and photos (`uploads/`) |
-| `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD` | – | First super admin, created on start if none exists |
+| `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD` | – | First super admin, created on start if none exists. `npm run reset-superadmin` sets it again from `.env` (on the server: `docker compose exec app node apps/api/dist/database/reset-superadmin.js`) |
 | `TRUST_PROXY` | `1` in production | Set behind a reverse proxy so client IPs are right |
 | `HTTPS_KEY_FILE`, `HTTPS_CERT_FILE` | – | Serve https directly (local phone testing) |
 | `RATE_LIMIT_PER_MINUTE` | `300` | General API limit per IP |
@@ -230,7 +255,6 @@ docs/                     API.md, DEPLOY.md
 These are the planned next steps after this MVP:
 - push or email notifications (late alerts, approval requests)
 - selfie or face verification at scan time
-- a ready-made ZKTeco bridge (the API it would call already exists)
 - seniority indemnity and other severance payments
 - overnight shifts and rotating rosters
 - Khmer translation of the UI

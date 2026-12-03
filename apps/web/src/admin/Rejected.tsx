@@ -9,7 +9,8 @@ const REASONS: Record<string, string> = {
   OUTSIDE_GEOFENCE: t('Outside area'), GPS_INACCURATE: t('Weak GPS'), GPS_REQUIRED: t('No GPS'), INVALID_QR: t('Invalid QR'), QR_DISABLED: t('Disabled QR'),
   DEVICE_NOT_REGISTERED: t('Unknown phone'), DEVICE_PENDING: t('Phone pending'), DEVICE_NOT_ALLOWED: t('Phone not allowed'), DEVICE_REQUIRED: t('No phone key'),
   BAD_DEVICE_SIGNATURE: t('Bad signature'), BAD_CHALLENGE: t('Expired/replayed'), WRONG_BRANCH: t('Wrong branch'), DUPLICATE_SCAN: t('Duplicate'),
-  ALREADY_CHECKED_IN: t('Already in'), EMPLOYEE_INACTIVE: t('Inactive'), BRANCH_INACTIVE: t('Branch inactive'), BUTTON_CHECKIN_DISABLED: t('Button off'),
+  ALREADY_CHECKED_IN: t('Already in'), ALREADY_CHECKED_OUT: t('Already out'), EMPLOYEE_INACTIVE: t('Inactive'), BRANCH_INACTIVE: t('Branch inactive'), BUTTON_CHECKIN_DISABLED: t('Button off'),
+  CHECK_IN_NOT_OPEN: t('Check-in not open'), CHECK_IN_CLOSED: t('Check-in closed'), CHECK_OUT_NOT_OPEN: t('Check-out not open'), CHECK_OUT_CLOSED: t('Check-out closed'),
 };
 const SECURITY = new Set(['OUTSIDE_GEOFENCE', 'DEVICE_NOT_REGISTERED', 'DEVICE_NOT_ALLOWED', 'BAD_DEVICE_SIGNATURE', 'BAD_CHALLENGE', 'INVALID_QR']);
 

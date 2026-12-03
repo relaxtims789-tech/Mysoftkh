@@ -21,7 +21,6 @@ import { PayrollModule } from './modules/payroll/payroll.module';
 import { OrganizationModule } from './modules/organization/organization.module';
 import { QrModule } from './modules/qr/qr.module';
 import { ReportsModule } from './modules/reports/reports.module';
-import { UsersModule } from './modules/users/users.module';
 import { DemoModule } from './modules/demo/demo.module';
 import { VisitorsModule } from './modules/visitors/visitors.module';
 
@@ -35,7 +34,6 @@ import { VisitorsModule } from './modules/visitors/visitors.module';
     AuthModule,
     OrganizationModule,
     EmployeesModule,
-    UsersModule,
     QrModule,
     DevicesModule,
     AttendanceModule,

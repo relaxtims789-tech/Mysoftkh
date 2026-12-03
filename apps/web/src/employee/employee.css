@@ -23,7 +23,8 @@
 .punch-pair .ok { color: var(--good); }
 
 .scan-btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 64px; border-radius: 16px; border: 0; background: var(--primary); color: var(--on-primary); font-size: 18px; font-weight: 750; letter-spacing: 0.04em; cursor: pointer; box-shadow: 0 8px 20px color-mix(in srgb, var(--primary) 35%, transparent); }
-.scan-btn:active { transform: translateY(1px); }
+.scan-btn:active:not(:disabled) { transform: translateY(1px); }
+.scan-btn:disabled { background: var(--surface-3); color: var(--text-3); cursor: default; box-shadow: none; }
 .status-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .status-big { font-size: 20px; font-weight: 800; letter-spacing: 0.02em; }
 .status-big.good { color: var(--good); }
@@ -32,9 +33,12 @@
 .status-big.info { color: var(--info); }
 .status-big.muted { color: var(--text-2); }
 
-.tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
-.tile { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 2px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); color: var(--text); font-size: 11.5px; line-height: 1.25; font-weight: 600; text-decoration: none !important; text-align: center; }
-.tile .ic { width: 38px; height: 38px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: var(--primary-soft); color: var(--primary); }
+/* Big blue tiles, 3 in a row. With 5 tiles the last two share the second row. */
+.tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.tile { position: relative; grid-column: span 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 104px; padding: 12px 6px; border-radius: 16px; background: linear-gradient(180deg, #1e40af, #2563eb); color: #fff; font-size: 13.5px; line-height: 1.3; font-weight: 600; text-decoration: none !important; text-align: center; }
+.tile:active { transform: translateY(1px); }
+.tile:nth-child(4):nth-last-child(2), .tile:nth-child(5):last-child { grid-column: span 3; }
+.tile-count { position: absolute; top: 6px; right: 8px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--bad, #dc2626); color: #fff; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
 
 .m-nav { position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--border); display: flex; justify-content: center; padding-bottom: env(safe-area-inset-bottom); z-index: 20; }
 .m-nav-inner { display: grid; grid-template-columns: repeat(5, 1fr); width: 100%; max-width: 520px; }
@@ -96,7 +100,24 @@
 .punch-btn small { font-size: 12px; font-weight: 600; letter-spacing: 0; opacity: 0.9; }
 .punch-btn.in { background: var(--good); }
 .punch-btn.out { background: var(--primary); }
-.punch-btn.out svg { transform: scaleX(-1); }
+.punch-btn.out svg:not(.plain) { transform: scaleX(-1); }
 .punch-btn.next { border-color: #fff; box-shadow: 0 0 0 3px var(--warn), 0 8px 20px rgba(0, 0, 0, 0.15); }
 .punch-btn:disabled { background: var(--surface-3); color: var(--text-3); cursor: default; box-shadow: none; }
 .punch-btn:active:not(:disabled) { transform: translateY(1px); }
+
+/* Top management: no scan needed */
+.no-scan-card { border-color: var(--good, #15803d); }
+.no-scan-card .ic { width: 40px; height: 40px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; background: var(--good-soft, #e7f6ec); color: var(--good, #15803d); flex: none; }
+
+/* Leave form: Man / Woman and Full days / Half day / Hours */
+.choice-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.choice-row.three { grid-template-columns: 1fr 1fr 1fr; }
+.choice { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.choice.small { align-items: center; padding: 9px 6px; font-weight: 600; font-size: 13px; }
+.choice span { font-size: 12px; color: var(--text-2); }
+.choice.on { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); }
+
+/* Leave balance table in the staff app: four columns that fit a phone; headers wrap. */
+.balance-table th { white-space: normal; padding: 8px 6px; line-height: 1.25; }
+.balance-table td { padding: 8px 6px; overflow-wrap: anywhere; }
+.balance-table tr.balance-total td { font-weight: 700; background: var(--surface-2); border-top: 2px solid var(--border-strong); }

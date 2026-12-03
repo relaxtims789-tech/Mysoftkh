@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Req
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
-import { ADMIN_ROLES, AuthUser, clientIp, CurrentUser, requireCompany, requireEmployee, Roles, STAFF_ROLES } from '../../common/auth';
+import { ApiKeyRead, ADMIN_ROLES, AuthUser, clientIp, CurrentUser, requireCompany, requireEmployee, Roles, STAFF_ROLES } from '../../common/auth';
 import { ChallengeService } from '../devices/challenge.service';
 import { HistoryQuery, LiveQuery, PunchDto, RecordsQuery, ScanDto, VoidDto } from './attendance.dto';
 import { AttendanceService } from './attendance.service';
@@ -71,6 +71,7 @@ export class AttendanceController {
   }
 
   @Get('live')
+  @ApiKeyRead()
   @Roles(...STAFF_ROLES)
   @ApiOperation({ summary: 'Live attendance for a date: one row per employee with status and location.' })
   live(@Query() q: LiveQuery, @CurrentUser() u: AuthUser) {
@@ -79,6 +80,7 @@ export class AttendanceController {
   }
 
   @Get('records')
+  @ApiKeyRead()
   @Roles(...STAFF_ROLES)
   @ApiOperation({ summary: 'Raw attendance records from every source.' })
   records(@Query() q: RecordsQuery, @CurrentUser() u: AuthUser) {

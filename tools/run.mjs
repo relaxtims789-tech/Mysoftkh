@@ -3,6 +3,7 @@
 //   seed   add the demo company (camdemo) if missing, then exit
 //   reset  wipe the local database and seed the demo again, then exit
 //   dev    PostgreSQL + API (auto-rebuild/restart) + Vite dev server with hot reload on :5173
+//   reset-superadmin  set the Super Admin sign-in and password from .env (SUPERADMIN_EMAIL, SUPERADMIN_PASSWORD), then exit
 //   db     only PostgreSQL (for running the API or tests yourself)
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -29,8 +30,17 @@ function wait(child) {
   return new Promise((resolve, reject) => child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`exit ${code}`)))));
 }
 
+// Local settings (SUPERADMIN_EMAIL, SUPERADMIN_PASSWORD...) from .env next to package.json; never committed.
+const envFile = path.join(ROOT, '.env');
+const local = {};
+if (fs.existsSync(envFile)) {
+  for (const line of fs.readFileSync(envFile, 'utf8').split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+    if (m && !(m[1] in process.env)) local[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
+  }
+}
 const pg = await startPostgres();
-const env = { DATABASE_URL: pg.url };
+const env = { ...local, DATABASE_URL: pg.url };
 let shuttingDown = false;
 async function shutdown(code = 0) {
   if (shuttingDown) return;
@@ -48,6 +58,10 @@ try {
     if (needBuild) await wait(run('npm', ['run', 'build', '-w', 'apps/api'], { cwd: ROOT }));
     await wait(run('node', ['dist/database/seed.js', ...(mode === 'reset' ? ['--reset'] : []), ...extra], { cwd: API, env }));
     await shutdown(0);
+  } else if (mode === 'reset-superadmin') {
+    if (needBuild) await wait(run('npm', ['run', 'build', '-w', 'apps/api'], { cwd: ROOT }));
+    await wait(run('node', ['dist/database/reset-superadmin.js'], { cwd: API, env }));
+    await shutdown(0);
   } else if (mode === 'start') {
     if (needBuild) await wait(run('npm', ['run', 'build'], { cwd: ROOT }));
     const api = run('node', ['dist/main.js'], { cwd: API, env });
@@ -60,7 +74,7 @@ try {
   } else if (mode === 'db') {
     console.log(`DATABASE_URL=${pg.url}\nPress Ctrl+C to stop.`);
   } else {
-    console.error(`Unknown mode "${mode}". Use start, seed, reset, dev or db.`);
+    console.error(`Unknown mode "${mode}". Use start, seed, reset, reset-superadmin, dev or db.`);
     await shutdown(1);
   }
 } catch (e) {

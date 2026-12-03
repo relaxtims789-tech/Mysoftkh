@@ -16,6 +16,10 @@ export interface CompanyRules extends PunchRules {
   allowEmployeeCorrections: boolean;
   /** Check-in / check-out buttons without scanning the QR. */
   allowButtonCheckin: boolean;
+  oneCheckOut: boolean;
+  /** Annual leave must be asked for this many working days before (0 = no notice). */
+  annualNoticeDays: number;
+  annualWholeDays: boolean;
 }
 
 export interface CompanyContext {
@@ -42,6 +46,9 @@ export function rowToRules(r: any): CompanyRules {
     restrictToHomeBranch: r.restrict_to_home_branch,
     allowEmployeeCorrections: r.allow_employee_corrections,
     allowButtonCheckin: !!r.allow_button_checkin,
+    oneCheckOut: !!r.one_check_out,
+    annualNoticeDays: r.annual_notice_days ?? 0,
+    annualWholeDays: !!r.annual_whole_days,
   };
 }
 
@@ -54,6 +61,10 @@ export function rowToSchedule(r: any): Schedule {
     lateAfterMinutes: r.late_after_minutes,
     graceMinutes: r.grace_minutes,
     workDays: (r.work_days || []).map(Number),
+    checkInFrom: r.check_in_from,
+    checkInTo: r.check_in_to,
+    checkOutFrom: r.check_out_from,
+    checkOutTo: r.check_out_to,
   };
 }
 
@@ -79,6 +90,12 @@ export class CompanyContextService {
       status: row.company_status,
       rules: rowToRules(row.allow_lunch_scan === null || row.allow_lunch_scan === undefined ? DEFAULT_RULES_ROW : row),
     };
+  }
+
+  /** Top-level position: the employee does not need to scan (never late, early or absent; no overtime from scans). */
+  async isNoScan(employeeId: string, tx: Queryable = this.db): Promise<boolean> {
+    const r = await tx.maybeOne(`SELECT coalesce(p.level, 'staff') = 'top' AS top FROM employees e LEFT JOIN positions p ON p.id = e.position_id WHERE e.id = $1`, [employeeId]);
+    return !!r?.top;
   }
 
   /** Today's date and minutes in the company timezone. */
@@ -186,17 +203,21 @@ export class CompanyContextService {
   }
 
   /** Approved leave by employee id -> list of {start, end, type}. */
-  async approvedLeave(companyId: string, from: string, to: string, employeeId?: string) {
-    const rows = await this.db.query(
-      `SELECT employee_id, start_date, end_date, leave_type FROM leave_requests
+  async approvedLeave(companyId: string, from: string, to: string, employeeId?: string, tx: Queryable = this.db) {
+    const rows = await tx.query(
+      `SELECT employee_id, start_date, end_date, leave_type, start_time, end_time, hours FROM leave_requests
         WHERE company_id = $1 AND status = 'approved' AND start_date <= $3 AND end_date >= $2
           AND ($4::uuid IS NULL OR employee_id = $4)`,
       [companyId, from, to, employeeId ?? null],
     );
-    const map = new Map<string, { start: string; end: string; type: string }[]>();
+    const map = new Map<string, { start: string; end: string; type: string; startTime: string | null; endTime: string | null; hours: number | null }[]>();
     for (const r of rows) {
       const list = map.get(r.employee_id) ?? [];
-      list.push({ start: r.start_date, end: r.end_date, type: r.leave_type });
+      list.push({
+        start: r.start_date, end: r.end_date, type: r.leave_type,
+        startTime: r.start_time ? String(r.start_time).slice(0, 5) : null, endTime: r.end_time ? String(r.end_time).slice(0, 5) : null,
+        hours: r.hours != null ? Number(r.hours) : null,
+      });
       map.set(r.employee_id, list);
     }
     return map;

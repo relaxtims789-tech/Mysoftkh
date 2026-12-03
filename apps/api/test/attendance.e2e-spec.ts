@@ -285,7 +285,7 @@ describe('QR attendance (e2e)', () => {
       const sched = (await post('/api/schedules', admin, { name: 'Office 8-5', startTime: '08:00', endTime: '17:00', lateAfterMinutes: 15, graceMinutes: 5, workDays: [1, 2, 3, 4, 5] })).body;
       const e = await addEmployee('OT1', { scheduleId: sched.id, monthlySalary: 416 });
       const policy = await put('/api/overtime/policy', admin, {
-        currency: 'USD', monthlyHours: 208, workDay: { mode: 'multiplier', value: 1.5 },
+        currency: 'USD', hoursPerDay: 8, workDay: { mode: 'multiplier', value: 1.5 },
         dayOff: { mode: 'fixed_day', value: 15, minHours: 4 }, holiday: { mode: 'multiplier', value: 2 },
       });
       expect(policy.status).toBe(200);
@@ -306,6 +306,21 @@ describe('QR attendance (e2e)', () => {
       const payRow = async () => { const b = (await get(`/api/reports/overtime-pay?from=${from}&to=${to}&employeeId=${e.id}`, admin)).body; return b.rows[0]; };
       // $416 / 208 h = $2/h. Wednesday 1.5 h x 1.5 x $2 = $4.50; Sunday 5 h >= 4 h -> $15 for the day.
       expect(await payRow()).toMatchObject({ hourlyRate: 2, otWorkDay: 1.5, otDayOff: 5, otDays: 2, paidDays: 1, weighted: 2.25, amount: 19.5 });
+
+      // Hours per month follow Payroll's days per month: 13 days x 8 h = 104 h -> $4/h; 6.5 h a day -> 84.5 h.
+      expect((await put('/api/payroll/settings', admin, { fixedDays: 13 })).status).toBe(200);
+      expect((await get('/api/overtime/policy', admin)).body).toMatchObject({ daysBasis: 'fixed', daysPerMonth: 13, hoursPerDay: 8, monthlyHours: 104 });
+      expect(await payRow()).toMatchObject({ hourlyRate: 4 });
+      expect((await put('/api/overtime/policy', admin, { hoursPerDay: 6.5 })).body).toMatchObject({ monthlyHours: 84.5 });
+      // "Work days in the month": the employee's scheduled days (Mon-Fri) in the month x hours per day.
+      await put('/api/payroll/settings', admin, { daysBasis: 'schedule' });
+      const y = Number(from.slice(0, 4)), m = Number(from.slice(5, 7));
+      let weekdays = 0;
+      for (let d = 1; d <= new Date(Date.UTC(y, m, 0)).getUTCDate(); d++) if (![0, 6].includes(new Date(Date.UTC(y, m - 1, d)).getUTCDay())) weekdays++;
+      expect((await payRow()).hourlyRate).toBeCloseTo(416 / (weekdays * 6.5), 2);
+      await put('/api/payroll/settings', admin, { daysBasis: 'fixed', fixedDays: 26 });
+      await put('/api/overtime/policy', admin, { hoursPerDay: 8 });
+      expect(await payRow()).toMatchObject({ hourlyRate: 2 });
 
       // monthly summary shows the split
       const monthly = (await get(`/api/reports/monthly?from=${from}&to=${to}&employeeId=${e.id}`, admin)).body;
@@ -362,6 +377,20 @@ describe('QR attendance (e2e)', () => {
       expect((await post(`/api/payroll/employees/${e.id}/allowances`, admin, { name: 'Transport', amount: 20 })).status).toBe(201);
       expect((await post(`/api/payroll/employees/${e.id}/allowances`, admin, { name: 'Meal', amount: 10, tax: 'exempt' })).status).toBe(201);
 
+      // Late rule: 3 late days cut 1 day of salary, 6 cut 2. Checked on 4 late days, then switched off again.
+      const late = weekdays.slice(1, 5).map((d, i) => ({ employeeCode: 'LATE1', time: `${d}T08:30:00+07:00`, type: 'check_in', externalId: `late-${i}` }));
+      const le = await addEmployee('LATE1', { scheduleId: sched.id, monthlySalary: 520, hiredOn: '2020-01-01' });
+      const inTime = weekdays.filter((d) => !late.some((x) => x.time.startsWith(d))).map((d, i) => ({ employeeCode: 'LATE1', time: `${d}T08:15:00+07:00`, type: 'check_in', externalId: `late-ok-${i}` }));
+      await (http() as any).post('/api/integrations/punches').set('x-api-key', key).send({ punches: [...late, ...inTime] });
+      expect((await put('/api/payroll/settings', admin, { lateMode: 'per_days', lateSteps: [{ late: 3, cut: 2 }, { late: 6, cut: 2 }] })).body.code).toBe('BAD_LATE_STEPS');
+      expect((await put('/api/payroll/settings', admin, { lateMode: 'per_days', lateSteps: [] })).body.code).toBe('BAD_LATE_STEPS');
+      expect((await put('/api/payroll/settings', admin, { lateSteps: [{ late: 0, cut: 1 }] })).status).toBe(400);
+      const saved = (await put('/api/payroll/settings', admin, { lateDeduction: true, lateMode: 'per_days', includeEarlyLeave: false, lateSteps: [{ late: 6, cut: 2 }, { late: 3, cut: 1 }], lateRepeat: 0 })).body;
+      expect(saved).toMatchObject({ lateMode: 'per_days', lateSteps: [{ late: 3, cut: 1 }, { late: 6, cut: 2 }], lateRepeat: 0 });
+      const lateLine = (await post(`/api/payroll/runs/${month}/calculate`, admin, { exchangeRate: 4100 })).body.lines.find((l: any) => l.employeeId === le.id);
+      expect(lateLine).toMatchObject({ lateChargeable: 4, lateDaysCut: 1, lateDeduction: 20, basePay: 520, gross: 500 });
+      await put('/api/payroll/settings', admin, { lateDeduction: false, lateMode: 'per_minute', includeEarlyLeave: true, lateRepeat: 3 });
+
       const calc = await post(`/api/payroll/runs/${month}/calculate`, admin, { exchangeRate: 4100 });
       expect(calc.status).toBe(200);
       expect(calc.body.run.status).toBe('draft');
@@ -391,7 +420,7 @@ describe('QR attendance (e2e)', () => {
       expect((await get('/api/payroll/runs', e.token)).status).toBe(403);
 
       // HR prepares payroll but cannot approve or unlock
-      const hrUser = (await post('/api/users', admin, { name: 'Pay HR', email: 'payhr@acme.test', role: 'hr' })).body;
+      const hrUser = (await post('/api/employees', admin, { employeeCode: 'PAYHR', name: 'Pay HR', email: 'payhr@acme.test', role: 'hr' })).body.login;
       const hr1 = await login(http, { login: 'payhr@acme.test', password: hrUser.temporaryPassword });
       await put('/api/auth/password', hr1.token, { currentPassword: hrUser.temporaryPassword, newPassword: 'HrPass1234' });
       const hr = (await login(http, { login: 'payhr@acme.test', password: 'HrPass1234' })).token;
@@ -649,8 +678,10 @@ describe('QR attendance (e2e)', () => {
       expect((await post(`/api/leave/${lv.body.id}/approve`, admin, { note: 'Enjoy' })).status).toBe(200);
       await new Promise((r) => setTimeout(r, 100));
       const msg = tg.sent.find((m) => m.body.chat_id === 777);
-      expect(msg?.body.text).toContain('ច្បាប់ប្រចាំឆ្នាំ');
-      expect(msg?.body.text).toContain('Enjoy');
+      expect(msg?.body.text.split('\n')[0]).toBe('✅ ច្បាប់របស់អ្នកត្រូវបានអនុម័ត');
+      expect(msg?.body.text).toContain('📋 ប្រភេទ៖ ច្បាប់ប្រចាំឆ្នាំ');
+      expect(msg?.body.text).toMatch(/⏱️ រយៈពេល៖ 1 ថ្ងៃ/);
+      expect(msg?.body.text).toContain('💬 កំណត់សម្គាល់៖ Enjoy');
       expect(msg?.body.reply_markup.inline_keyboard[0][0].web_app.url).toMatch(/\/app\/leave$/);
 
       // notifications off -> nothing more is sent
@@ -733,8 +764,8 @@ describe('QR attendance (e2e)', () => {
 
       // a manager of an empty department gets nothing about others
       const dep = (await post('/api/departments', admin, { name: 'TG Dept' })).body;
-      const mgr = (await post('/api/users', admin, { name: 'TG Manager', email: 'tgmgr@acme.test', role: 'manager', departmentIds: [dep.id] })).body;
-      await pool.query('UPDATE users SET telegram_user_id = 5002 WHERE id = $1', [mgr.id]);
+      const mgr = (await post('/api/employees', admin, { employeeCode: 'TGMGR', name: 'TG Manager', email: 'tgmgr@acme.test', role: 'manager', departmentIds: [dep.id] })).body;
+      await pool.query('UPDATE users SET telegram_user_id = 5002 WHERE employee_id = $1', [mgr.employee.id]);
 
       const wait = () => new Promise((r) => setTimeout(r, 120));
       const toChat = (chat: number) => tg.sent.filter((m) => m.bot === 'admin' && m.body.chat_id === chat);
@@ -742,9 +773,16 @@ describe('QR attendance (e2e)', () => {
       // new leave request -> admin, with a button to the approvals page
       tg.sent.length = 0;
       const day = shiftDays(new Date().toISOString().slice(0, 10), 40);
-      expect((await post('/api/leave', emp.E2.token, { leaveType: 'personal', startDate: day, endDate: day, reason: 'Wedding' })).status).toBe(201);
+      expect((await post('/api/leave', emp.E2.token, { leaveType: 'special', startDate: day, endDate: day, reason: 'Wedding' })).status).toBe(201);
       await wait();
-      expect(toChat(5001)[0].body.text).toContain('Leave request: Employee E2 (E2)');
+      // one line each: name, type, date, duration, reason
+      const text = toChat(5001)[0].body.text as string;
+      expect(text.split('\n')[0]).toBe('🌴 New leave request');
+      expect(text).toContain('👤 Name: Employee E2 (E2)');
+      expect(text).toContain('📋 Type: Special leave');
+      expect(text).toContain('📅 Date: ');
+      expect(text).toMatch(/⏱️ Duration: 1 day \([\d.]+ h\)/);
+      expect(text).toContain('📝 Reason: Wedding');
       expect(toChat(5001)[0].body.reply_markup.inline_keyboard[0][0].web_app.url).toMatch(/\/manage\/approvals$/);
       expect(toChat(5002)).toHaveLength(0);
 
@@ -893,22 +931,77 @@ describe('QR attendance (e2e)', () => {
       const res = await post('/api/attendance/punch', e.token, await buttonBody(e, { type: 'check_in', latitude: 13.3634, longitude: 103.8565, accuracy: 8 }));
       expect(res.status).toBe(200);
       expect(res.body.branchName).toBe('Siem Reap');
-      await put('/api/settings/attendance-rules', admin, { allowButtonCheckin: false });
+    });
+
+    it('check-in and check-out times of the work schedule: closed outside them, open again when cleared', async () => {
+      const base = { name: 'Timed', startTime: '00:00', endTime: '23:59', lateAfterMinutes: 0, graceMinutes: 0, workDays: [1, 2, 3, 4, 5, 6, 7] };
+      const sched = (await post('/api/schedules', admin, base)).body;
+      const save = (p: Record<string, unknown>) => put(`/api/schedules/${sched.id}`, admin, p);
+      const e = await addEmployee('TIME1', { scheduleId: sched.id });
+      await e.phone.register(http, e.token);
+      const punch = async (type: string) => post('/api/attendance/punch', e.token, await buttonBody(e, { type, ...BR, accuracy: 8, confirmEarly: true }));
+      expect((await get('/api/attendance/today', e.token)).body.punchTimes).toBeNull();
+
+      // nobody could check in or out at the normal time: refused
+      expect((await save({ checkInFrom: '00:01' })).body.code).toBe('BAD_SCHEDULE');
+      expect((await save({ checkOutTo: '23:58' })).body.code).toBe('BAD_SCHEDULE');
+      expect((await save({ checkInTo: '9am' })).status).toBe(400);
+
+      const closed = await save({ checkInTo: '00:00', checkOutFrom: '23:59' });
+      expect(closed.body).toMatchObject({ checkInFrom: null, checkInTo: '00:00', checkOutFrom: '23:59', checkOutTo: null });
+      const today = (await get('/api/attendance/today', e.token)).body;
+      expect(today.punchTimes).toEqual({ checkInFrom: null, checkInTo: '00:00', checkOutFrom: '23:59', checkOutTo: null });
+      const [h, m] = today.time.split(':').map(Number);
+      expect(Math.floor(today.minutes)).toBe(h * 60 + m);
+      const late = await punch('check_in');
+      expect(late.status).toBe(409);
+      expect(late.body).toMatchObject({ code: 'CHECK_IN_CLOSED', message: 'Check-in closed at 00:00.' });
+      expect((await pool.query(`SELECT 1 FROM attendance WHERE employee_id = $1`, [e.id])).rowCount).toBe(0);
+
+      expect((await save({ checkInTo: null })).body.checkInTo).toBeNull();
+      expect((await punch('check_in')).status).toBe(200);
+      await pool.query(`UPDATE attendance SET scan_time = scan_time - interval '10 minutes' WHERE employee_id = $1`, [e.id]);
+      expect((await punch('check_out')).body).toMatchObject({ code: 'CHECK_OUT_NOT_OPEN', message: 'Check-out opens at 23:59.' });
+      await save({ checkOutFrom: null });
+      await put('/api/settings/attendance-rules', admin, { oneCheckOut: true });
+      // a machine check-out does not close the day on the phone
+      const machine = await pool.query(
+        `INSERT INTO attendance (company_id, employee_id, attendance_type, scan_time, work_date, source, status)
+         SELECT company_id, employee_id, 'check_out', scan_time + interval '5 minutes', work_date, 'zkteco', 'on_time' FROM attendance WHERE employee_id = $1 RETURNING id`,
+        [e.id],
+      );
+      expect(machine.rowCount).toBe(1);
+      expect((await get('/api/attendance/today', e.token)).body.checkedOut).toBeNull();
+
+      // one check-out a day: the next one is refused until HR voids the first
+      const first = await punch('check_out');
+      expect(first.status).toBe(200);
+      await pool.query(`UPDATE attendance SET scan_time = scan_time - interval '2 minutes' WHERE id = $1`, [first.body.record.id]);
+      const done = (await get('/api/attendance/today', e.token)).body;
+      expect(done.checkedOut).toMatch(/^\d\d:\d\d$/);
+      const again = await punch('check_out');
+      expect(again.status).toBe(409);
+      expect(again.body).toMatchObject({ code: 'ALREADY_CHECKED_OUT', message: `You already checked out today at ${done.checkedOut}.` });
+      expect((await pool.query(`SELECT 1 FROM attendance WHERE employee_id = $1 AND attendance_type = 'check_out' AND source = 'button'`, [e.id])).rowCount).toBe(1);
+      expect((await post(`/api/attendance/${first.body.record.id}/void`, admin, { reason: 'Pressed by mistake' })).status).toBeLessThan(300);
+      expect((await get('/api/attendance/today', e.token)).body.checkedOut).toBeNull();
+      expect((await punch('check_out')).status).toBe(200);
+      // off again: a later check-out replaces the earlier one
+      await put('/api/settings/attendance-rules', admin, { oneCheckOut: false, allowButtonCheckin: false });
+      expect((await get('/api/attendance/today', e.token)).body.checkedOut).toBeNull();
     });
   });
 
   describe('sign in with a phone number', () => {
-    it('staff: phone only, any way of typing it; duplicates refused', async () => {
-      const created = await post('/api/users', admin, { name: 'Sao', phone: '012 777 888', role: 'hr' });
+    it('people with a role: any way of typing the phone; duplicates refused', async () => {
+      const created = await post('/api/employees', admin, { employeeCode: 'SAO', name: 'Sao', phone: '012 777 888', role: 'hr' });
       expect(created.status).toBe(201);
-      expect(created.body.signIn).toBe('012 777 888');
       for (const typed of ['012 777 888', '+855 12 777 888', '85512777888']) {
-        const res = await (http() as any).post('/api/auth/login').send({ login: typed, password: created.body.temporaryPassword });
+        const res = await (http() as any).post('/api/auth/login').send({ login: typed, password: created.body.login.temporaryPassword });
         expect(res.status).toBe(200);
         expect(res.body.user.name).toBe('Sao');
       }
-      expect((await post('/api/users', admin, { name: 'Other', phone: '+85512777888', role: 'manager' })).body.code).toBe('DUPLICATE');
-      expect((await post('/api/users', admin, { name: 'Nobody', role: 'manager' })).body.code).toBe('SIGN_IN_REQUIRED');
+      expect((await post('/api/employees', admin, { employeeCode: 'OTHER', name: 'Other', phone: '+85512777888', role: 'manager' })).body.code).toBe('DUPLICATE');
       const wrong = await (http() as any).post('/api/auth/login').send({ login: '012 777 888', password: 'nope' });
       expect(wrong.body.code).toBe('INVALID_CREDENTIALS');
     });
@@ -988,6 +1081,11 @@ describe('QR attendance (e2e)', () => {
 
     it('corrections: employee requests, HR approves, record and audit log are written', async () => {
       const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+      // lunch-out / lunch-in can only be fixed when the company uses lunch scans
+      const lunchOn = (await get('/api/attendance/today', emp.E3.token)).body.rules.allowLunchScan;
+      if (!lunchOn) {
+        expect((await post('/api/corrections', emp.E3.token, { workDate: yesterday, attendanceType: 'lunch_out', time: '12:00', reason: 'Forgot to scan' })).body.code).toBe('LUNCH_SCAN_OFF');
+      }
       const req = await post('/api/corrections', emp.E3.token, { workDate: yesterday, attendanceType: 'check_in', time: '08:03', reason: 'Forgot to scan' });
       expect(req.status).toBe(201);
       expect(req.body.status).toBe('pending');
@@ -1001,13 +1099,125 @@ describe('QR attendance (e2e)', () => {
     it('manager sees only their departments', async () => {
       const dep = (await post('/api/departments', admin, { name: 'Sales' })).body;
       await put(`/api/employees/${emp.E1.id}`, admin, { departmentId: dep.id });
-      const created = (await post('/api/users', admin, { name: 'Mike', email: 'mike@acme.test', role: 'manager', departmentIds: [dep.id] })).body;
+      const created = (await post('/api/employees', admin, { employeeCode: 'MIKE', name: 'Mike', email: 'mike@acme.test', role: 'manager', departmentIds: [dep.id] })).body.login;
       const m = await login(http, { login: 'mike@acme.test', password: created.temporaryPassword });
       await put('/api/auth/password', m.token, { currentPassword: created.temporaryPassword, newPassword: 'Manager123' });
       const list = (await get('/api/employees', m.token)).body;
       expect(list.items.map((e: any) => e.employeeCode)).toEqual(['E1']);
       expect((await get(`/api/employees/${emp.E2.id}`, m.token)).status).toBe(404);
       expect((await post('/api/employees', m.token, { employeeCode: 'X', name: 'X' })).status).toBe(403);
+    });
+
+    it('one account per person: roles on employees, and joining old staff accounts', async () => {
+      const dep = (await post('/api/departments', admin, { name: 'Roles Dept' })).body;
+      // an employee ID needs the company code: other companies may use the same ID
+      const signIn = (loginName: string, password: string) =>
+        (http() as any).post('/api/auth/login').send({ login: loginName, password, ...(/^[A-Z]+\d$/.test(loginName) ? { companyCode: 'acme' } : {}) });
+      expect((await (http() as any).post('/api/auth/login').send({ login: 'E1', password: 'Changed123' })).status).toBe(401);
+      const person = await addEmployee('ROLE1', { email: 'role1@acme.test', phone: '011 900 001' });
+      expect((await get('/api/employees', person.token)).status).toBe(403);
+
+      // HR cannot give roles; the Company admin can, and the new role works at once
+      const hrEmp = await addEmployee('ROLEHR');
+      expect((await put(`/api/employees/${hrEmp.id}`, admin, { role: 'hr' })).body.role).toBe('hr');
+      expect((await get('/api/employees', hrEmp.token)).status).toBe(200);
+      expect((await put(`/api/employees/${person.id}`, hrEmp.token, { role: 'hr' })).body.code).toBe('SUPER_ADMIN_ONLY');
+      expect((await post('/api/employees', hrEmp.token, { employeeCode: 'ROLEX', name: 'X', role: 'company_admin' })).body.code).toBe('SUPER_ADMIN_ONLY');
+      expect((await get('/api/employees?status=all&search=ROLEX', admin)).body.total).toBe(0); // nothing half-made
+      expect((await put(`/api/employees/${hrEmp.id}`, hrEmp.token, { role: 'company_admin' })).body.code).toBe('SUPER_ADMIN_ONLY');
+      expect((await get('/api/employees/old-accounts', hrEmp.token)).status).toBe(403);
+      // HR still edits ordinary data, with or without the unchanged role
+      expect((await put(`/api/employees/${person.id}`, hrEmp.token, { name: 'Role One', role: 'employee' })).status).toBe(200);
+
+      // manager: the chosen departments, plus their own record in the staff app
+      await put(`/api/employees/${emp.E2.id}`, admin, { departmentId: dep.id });
+      const m = await put(`/api/employees/${person.id}`, admin, { role: 'manager', departmentIds: [dep.id] });
+      expect(m.body).toMatchObject({ role: 'manager', departmentIds: [dep.id] });
+      expect((await get('/api/employees', person.token)).body.items.map((e: any) => e.employeeCode)).toEqual(['E2']);
+      expect((await get('/api/attendance/history', person.token)).status).toBe(200);
+      // signs in with the employee ID, email or phone; the list can be filtered by role
+      for (const name of ['ROLE1', 'role1@acme.test', '011900001']) expect((await signIn(name, 'Changed123')).status).toBe(200);
+      expect((await get('/api/employees?role=manager&search=ROLE1', admin)).body.items[0].role).toBe('manager');
+
+      // a Company admin: HR cannot reset, disable or change the sign-in; nobody changes or disables themself
+      await put(`/api/employees/${person.id}`, admin, { role: 'company_admin' });
+      for (const body of [{ status: 'inactive' }, { phone: '011 900 009' }, { email: 'x@acme.test' }]) {
+        expect((await put(`/api/employees/${person.id}`, hrEmp.token, body)).body.code).toBe('SUPER_ADMIN_ONLY');
+      }
+      expect((await post(`/api/employees/${person.id}/reset-password`, hrEmp.token)).body.code).toBe('SUPER_ADMIN_ONLY');
+      expect((await put(`/api/employees/${person.id}`, person.token, { role: 'employee' })).body.code).toBe('SELF_CHANGE');
+      expect((await put(`/api/employees/${person.id}`, person.token, { status: 'inactive' })).body.code).toBe('SELF_CHANGE');
+      // nobody corrects their own attendance
+      const fix = { workDate: new Date().toISOString().slice(0, 10), attendanceType: 'check_in', time: '00:00', reason: 'own' };
+      expect((await post('/api/corrections/manual', hrEmp.token, { ...fix, employeeId: hrEmp.id })).body.code).toBe('OWN_REQUEST');
+
+      // disabled = no staff app and no admin pages; enabled again = the role is back
+      const hrCount = () => count(`SELECT count(*) n FROM users WHERE employee_id = $1 AND status = 'active' AND role = 'hr'`, [hrEmp.id]);
+      await put(`/api/employees/${hrEmp.id}`, admin, { status: 'inactive' });
+      expect((await get('/api/employees', hrEmp.token)).status).toBe(401);
+      expect(await hrCount()).toBe(0);
+      await put(`/api/employees/${hrEmp.id}`, admin, { status: 'active' });
+      expect(await hrCount()).toBe(1);
+
+      // an old separate account is joined to the employee and turned off
+      const company = (await pool.query(`SELECT company_id, password_hash FROM users WHERE email = 'ann@acme.test'`)).rows[0];
+      const old = async (name: string, role: string, email: string | null, phone: string | null, norm: string | null) => (await pool.query(
+        `INSERT INTO users (company_id, username, email, phone, phone_norm, name, role, password_hash) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+        [company.company_id, email ?? norm, email, phone, norm, name, role, company.password_hash])).rows[0].id as string;
+      const oldMgr = await old('Old Manager', 'manager', 'oldmgr@acme.test', '011 900 777', '85511900777');
+      await pool.query('INSERT INTO manager_departments (user_id, department_id) VALUES ($1, $2)', [oldMgr, dep.id]);
+      const accounts = (await get('/api/employees/old-accounts', admin)).body;
+      expect(accounts.find((a: any) => a.email === 'ann@acme.test')).toMatchObject({ owner: true, self: true });
+      const ann = accounts.find((a: any) => a.owner).id;
+      const target = await addEmployee('JOIN1', { name: ' old   MANAGER' });
+      const req = await post('/api/corrections', target.token, { workDate: shiftDays(new Date().toISOString().slice(0, 10), -1), attendanceType: 'check_out', time: '17:00', reason: 'Forgot to scan' });
+      expect(req.status).toBe(201);
+      const employeeLogin = (await pool.query('SELECT id FROM users WHERE employee_id = $1', [target.id])).rows[0].id;
+      const employeeSession = await signIn('JOIN1', 'Changed123');
+      // the employee with the same name is suggested
+      expect((await get('/api/employees/old-accounts', admin)).body.find((a: any) => a.id === oldMgr)).toMatchObject({ owner: false, self: false, role: 'manager', match: { employeeId: target.id, employeeCode: 'JOIN1' } });
+      expect((await post(`/api/employees/${target.id}/join-account`, person.token, { userId: ann })).body.code).toBe('OWNER_ACCOUNT');
+      expect((await post(`/api/employees/${target.id}/join-account`, hrEmp.token, { userId: oldMgr })).status).toBe(403);
+      expect((await post(`/api/employees/${hrEmp.id}/join-account`, admin, { userId: oldMgr })).body.code).toBe('ALREADY_STAFF');
+      expect((await post(`/api/employees/${target.id}/join-account`, admin, { userId: oldMgr })).status).toBe(200);
+      expect((await get(`/api/employees/${target.id}`, admin)).body).toMatchObject({ role: 'manager', departmentIds: [dep.id], email: 'oldmgr@acme.test', phone: '011 900 777' });
+      // one account: the old account's password with the employee ID, email or phone; the employee's log-in is gone, its history moved
+      for (const name of ['JOIN1', 'oldmgr@acme.test', '011 900 777']) expect((await signIn(name, 'AdminPass123')).body.user.employee.code).toBe('JOIN1');
+      expect((await signIn('JOIN1', 'Changed123')).status).toBe(401);
+      expect(await count('SELECT count(*) n FROM users WHERE id = $1', [employeeLogin])).toBe(0);
+      expect(await count('SELECT count(*) n FROM attendance_corrections WHERE requested_by = $1', [oldMgr])).toBe(1);
+      // a session of the employee's log-in does not become a manager session
+      expect((await get('/api/employees', target.token)).status).toBe(401);
+      const cookie = (employeeSession.headers['set-cookie'] as unknown as string[]).map((c) => c.split(';')[0]).join('; ');
+      expect((await (http() as any).post('/api/auth/refresh').set('Cookie', cookie)).status).toBe(401);
+      // editing other details keeps the sign-in email and phone
+      expect((await put(`/api/employees/${target.id}`, admin, { name: 'Old Manager' })).status).toBe(200);
+      expect((await signIn('oldmgr@acme.test', 'AdminPass123')).status).toBe(200);
+      expect((await post(`/api/employees/${target.id}/join-account`, admin, { userId: oldMgr })).status).toBe(404);
+      expect((await get('/api/employees/old-accounts', admin)).body.some((a: any) => a.id === oldMgr)).toBe(false);
+      // the owner's password can be reset by another Company admin (not by HR), and works at once
+      expect((await post(`/api/employees/old-accounts/${ann}/reset-password`, hrEmp.token)).status).toBe(403);
+      const unlocked = await old('Locked out', 'hr', 'lockedout@acme.test', null, null);
+      const fresh = await post(`/api/employees/old-accounts/${unlocked}/reset-password`, admin);
+      expect(fresh.status).toBe(200);
+      const again = await signIn('lockedout@acme.test', fresh.body.temporaryPassword);
+      expect(again.body.user.mustChangePassword).toBe(true);
+      // turned off without joining
+      const unused = await old('Unused', 'company_admin', 'unused@acme.test', null, null);
+      expect((await put(`/api/employees/old-accounts/${unused}`, admin, { status: 'disabled' })).status).toBe(200);
+      expect((await signIn('unused@acme.test', 'AdminPass123')).body.code).toBe('ACCOUNT_DISABLED');
+      expect((await put(`/api/employees/old-accounts/${ann}`, person.token, { status: 'disabled' })).body.code).toBe('OWNER_ACCOUNT');
+
+      // one Company admin always stays (the owner account is taken out of the way only for this check)
+      await pool.query(`UPDATE users SET role = 'hr' WHERE id = $1`, [ann]);
+      const rootToken = (await login(http, { login: 'root@test.local', password: PASSWORD })).token;
+      const byRoot = (body: unknown) => (http() as any).put(`/api/employees/${person.id}`).set(auth(rootToken)).set('x-company-id', company.company_id).send(body);
+      expect((await byRoot({ role: 'employee' })).body.code).toBe('LAST_ADMIN');
+      expect((await byRoot({ status: 'inactive' })).body.code).toBe('LAST_ADMIN');
+      await pool.query(`UPDATE users SET role = 'company_admin' WHERE id = $1`, [ann]);
+      expect(await count(`SELECT count(*) n FROM audit_logs WHERE action IN ('change_role', 'join_account')`)).toBeGreaterThanOrEqual(5);
+      await put(`/api/employees/${person.id}`, admin, { role: 'employee' });
+      expect((await get('/api/employees', person.token)).status).toBe(403);
     });
 
     it('dashboard, live view and reports', async () => {
@@ -1037,11 +1247,509 @@ describe('QR attendance (e2e)', () => {
     });
 
     it('leave: request, approve, shows in the leave report', async () => {
-      const next = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+      const next = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10); // well past the 2-working-day notice
       const l = await post('/api/leave', emp.E2.token, { leaveType: 'annual', startDate: next, endDate: next, reason: 'Trip' });
       expect(l.status).toBe(201);
       expect((await post(`/api/leave/${l.body.id}/approve`, admin)).body.status).toBe('approved');
       expect((await post('/api/leave', emp.E2.token, { leaveType: 'sick', startDate: next, endDate: next })).body.code).toBe('LEAVE_OVERLAP');
+    });
+
+    it('yearly leave allowance in hours: requests cut the hours, over the limit is refused or saved as unpaid', async () => {
+      expect((await put('/api/leave/policy', emp.E1.token, { yearStart: 'calendar', prorateNewStaff: true, allowances: [] })).status).toBe(403);
+      expect((await put('/api/leave/policy', admin, { yearStart: 'calendar', prorateNewStaff: true, allowances: [{ leaveType: 'maternity', daysPerYear: 1, whenUsedUp: 'block' }] })).status).toBe(400);
+      const policy = {
+        yearStart: 'calendar', prorateNewStaff: true,
+        allowances: [
+          { leaveType: 'sick', daysPerYear: 1, whenUsedUp: 'block', carryOverMaxHours: 0 },
+          // a quarter day per year + all of last year's (unused) quarter day carried over = half a day
+          { leaveType: 'special', daysPerYear: 0.25, whenUsedUp: 'unpaid', carryOverMaxHours: null },
+        ],
+      };
+      expect((await put('/api/leave/policy', admin, policy)).body.allowances).toHaveLength(2);
+      const al = await addEmployee('AL1', { hiredOn: '2020-01-01' });
+      const bal = async (date: string) => (await get(`/api/leave/balance?date=${date}`, al.token)).body;
+      const b0 = await bal('2027-06-01');
+      const perDay = b0.hoursPerDay;
+      expect(b0).toMatchObject({ from: '2027-01-01', to: '2027-12-31' });
+      expect(b0.types.find((t: any) => t.leaveType === 'sick')).toMatchObject({ totalHours: perDay, leftHours: perDay });
+      const other = b0.types.find((t: any) => t.leaveType === 'special');
+      expect(other.carriedHours).toBeCloseTo(perDay / 4, 1);
+      expect(other.totalHours).toBeCloseTo(perDay / 2, 1);
+      // half a day of sick leave: half the hours are held while pending
+      const half = await post('/api/leave', al.token, { leaveType: 'sick', startDate: '2027-06-01', endDate: '2027-06-01', halfDay: true });
+      expect(half.status).toBe(201);
+      expect((await bal('2027-06-01')).types.find((t: any) => t.leaveType === 'sick')).toMatchObject({ pendingHours: perDay / 2, leftHours: perDay / 2 });
+      // a full day no longer fits: refused
+      const over = await post('/api/leave', al.token, { leaveType: 'sick', startDate: '2027-06-02', endDate: '2027-06-02' });
+      expect(over.body.code).toBe('LEAVE_BALANCE');
+      // cancelling gives the hours back
+      await post(`/api/leave/${half.body.id}/cancel`, al.token);
+      expect((await bal('2027-06-01')).types.find((t: any) => t.leaveType === 'sick').leftHours).toBe(perDay);
+      // special (set to "save as unpaid"): over the allowance is saved as unpaid leave
+      const unpaid = await post('/api/leave', al.token, { leaveType: 'special', startDate: '2027-06-03', endDate: '2027-06-03' });
+      expect(unpaid.body).toMatchObject({ leaveType: 'unpaid', requestedType: 'special' });
+      // "other" and "unpaid" can no longer be requested
+      expect((await post('/api/leave', al.token, { leaveType: 'other', startDate: '2027-06-04', endDate: '2027-06-04' })).status).toBe(400);
+      expect((await post('/api/leave', al.token, { leaveType: 'unpaid', startDate: '2027-06-04', endDate: '2027-06-04' })).status).toBe(400);
+      expect((await put('/api/leave/policy', admin, { ...policy, allowances: [{ leaveType: 'other', daysPerYear: 1, whenUsedUp: 'block' }] })).status).toBe(400);
+      // staff see an employee's balance; other employees can't
+      expect((await get(`/api/leave/balance?employeeId=${al.id}&date=2027-06-01`, admin)).body.types).toHaveLength(2);
+      expect((await get(`/api/leave/balance?employeeId=${al.id}`, emp.E1.token)).status).toBe(403);
+      // lowering the allowance after a request: approving it is refused
+      const ok = await post('/api/leave', al.token, { leaveType: 'sick', startDate: '2027-06-07', endDate: '2027-06-07' });
+      expect(ok.status).toBe(201);
+      await put('/api/leave/policy', admin, { ...policy, allowances: [{ ...policy.allowances[0], daysPerYear: 0.5 }] });
+      expect((await post(`/api/leave/${ok.body.id}/approve`, admin)).body.code).toBe('LEAVE_BALANCE');
+      await put('/api/leave/policy', admin, { yearStart: 'calendar', prorateNewStaff: true, allowances: [] });
+      expect((await post(`/api/leave/${ok.body.id}/approve`, admin)).body.status).toBe('approved');
+    });
+
+    it('leave balance: annual, sick and special each have their own balance; sick certificate; maternity / paternity by gender', async () => {
+      await put('/api/leave/policy', admin, {
+        yearStart: 'calendar', prorateNewStaff: true,
+        allowances: [
+          { leaveType: 'annual', daysPerYear: 18, whenUsedUp: 'block', carryOverMaxHours: 0 },
+          { leaveType: 'sick', daysPerYear: 7, whenUsedUp: 'block', carryOverMaxHours: 0 },
+          { leaveType: 'special', daysPerYear: 7, whenUsedUp: 'block', carryOverMaxHours: 0 },
+        ],
+      });
+      const w = await addEmployee('LB1', { hiredOn: '2020-01-01', gender: 'woman' });
+      const m = await addEmployee('LB2', { hiredOn: '2020-01-01', gender: 'man' });
+      expect((await get(`/api/employees/${w.id}`, admin)).body.gender).toBe('woman');
+      const bal = async (t: string, date = '2027-03-01') => (await get(`/api/leave/balance?date=${date}`, t)).body;
+      const b0 = await bal(w.token);
+      const perDay = b0.hoursPerDay;
+      expect(b0.gender).toBe('woman');
+      expect(b0.fixed).toEqual([{ leaveType: 'maternity', days: 90, takenDays: 0 }]);
+      expect((await bal(m.token)).fixed).toEqual([{ leaveType: 'paternity', days: 7, takenDays: 0 }]);
+      expect(b0.types.map((t: any) => t.leaveType)).toEqual(['annual', 'sick', 'special']);
+
+      // special leave cuts its own balance, not annual leave
+      const sp = await post('/api/leave', w.token, { leaveType: 'special', startDate: '2027-03-01', endDate: '2027-03-02' });
+      expect(sp.body.leaveType).toBe('special');
+      // every request comes with its hours: 2 days x the work-day hours
+      expect(sp.body.leaveHours).toBe(2 * perDay);
+      expect((await get('/api/leave', w.token)).body.find((l: any) => l.id === sp.body.id).leaveHours).toBe(2 * perDay);
+      const b1 = await bal(w.token);
+      expect(b1.types[0]).toMatchObject({ pendingHours: 0, leftHours: 18 * perDay });
+      expect(b1.types[2]).toMatchObject({ pendingHours: 2 * perDay, leftHours: 5 * perDay });
+      // TOTAL = annual 18 + sick 7 + special 7 = 32 days; 2 days used (waiting); 30 days remain
+      expect(b1.total).toMatchObject({ totalHours: 32 * perDay, usedHours: 0, pendingHours: 2 * perDay, leftHours: 30 * perDay });
+
+      // personal leave: its own type and balance (no limit until the company sets one)
+      const pl = await post('/api/leave', w.token, { leaveType: 'personal', startDate: '2027-03-03', endDate: '2027-03-03' });
+      expect(pl.body.leaveType).toBe('personal');
+      expect((await bal(w.token)).types.map((t: any) => t.leaveType)).toEqual(['annual', 'sick', 'special']);
+      await put('/api/leave/policy', admin, {
+        yearStart: 'calendar', prorateNewStaff: true,
+        allowances: [
+          { leaveType: 'annual', daysPerYear: 18, whenUsedUp: 'block', carryOverMaxHours: 0 },
+          { leaveType: 'sick', daysPerYear: 7, whenUsedUp: 'block', carryOverMaxHours: 0 },
+          { leaveType: 'special', daysPerYear: 7, whenUsedUp: 'block', carryOverMaxHours: 0 },
+          { leaveType: 'personal', daysPerYear: 3, whenUsedUp: 'block', carryOverMaxHours: 0 },
+        ],
+      });
+      const b2 = await bal(w.token);
+      expect(b2.types.map((t: any) => t.leaveType)).toEqual(['annual', 'sick', 'special', 'personal']);
+      expect(b2.types[3].totalHours).toBeCloseTo(3 * perDay, 1);
+      expect(b2.types[3].pendingHours).toBeCloseTo(perDay, 1);
+      expect(b2.types[3].leftHours).toBeCloseTo(2 * perDay, 1);
+      expect(b2.total.totalHours).toBeCloseTo(35 * perDay, 1);
+      expect((await post('/api/leave', w.token, { leaveType: 'personal', startDate: '2027-03-08', endDate: '2027-03-10' })).body.code).toBe('LEAVE_BALANCE');
+      await post(`/api/leave/${pl.body.id}/cancel`, w.token);
+      await put('/api/leave/policy', admin, {
+        yearStart: 'calendar', prorateNewStaff: true,
+        allowances: [
+          { leaveType: 'annual', daysPerYear: 18, whenUsedUp: 'block', carryOverMaxHours: 0 },
+          { leaveType: 'sick', daysPerYear: 7, whenUsedUp: 'block', carryOverMaxHours: 0 },
+          { leaveType: 'special', daysPerYear: 7, whenUsedUp: 'block', carryOverMaxHours: 0 },
+        ],
+      });
+      // 6 more days don't fit in the 5 days left
+      expect((await post('/api/leave', w.token, { leaveType: 'special', startDate: '2027-03-08', endDate: '2027-03-15' })).body.code).toBe('LEAVE_BALANCE');
+
+      // maternity is for women, paternity for men
+      expect((await post('/api/leave', m.token, { leaveType: 'maternity', startDate: '2027-05-03', endDate: '2027-05-03' })).body.code).toBe('BAD_LEAVE_TYPE');
+      const pat = await post('/api/leave', m.token, { leaveType: 'paternity', startDate: '2027-05-03', endDate: '2027-05-03' });
+      expect(pat.body.endDate).toBe('2027-05-09');
+      expect((await bal(m.token, '2027-06-01')).fixed[0]).toMatchObject({ leaveType: 'paternity', takenDays: 7 });
+
+      // sick leave of 2 days or more: needs a certificate; without one HR still decides
+      const sick = (await post('/api/leave', w.token, { leaveType: 'sick', startDate: '2027-04-05', endDate: '2027-04-06' })).body;
+      expect(sick).toMatchObject({ needsCertificate: true, certificateUrl: null });
+      expect((await post('/api/leave', w.token, { leaveType: 'sick', startDate: '2027-04-08', endDate: '2027-04-08' })).body.needsCertificate).toBe(false);
+      const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a9690000000049454e44ae426082', 'hex');
+      const up = await (http() as any).post(`/api/leave/${sick.id}/certificate`).set(auth(w.token)).attach('file', png, { filename: 'cert.png', contentType: 'image/png' });
+      expect(up.status).toBe(200);
+      expect(up.body.certificateUrl).toMatch(/^\/uploads\/certificate-[\w-]+\.png$/);
+      // not for other people's requests, nor for other leave types
+      expect((await (http() as any).post(`/api/leave/${sick.id}/certificate`).set(auth(m.token)).attach('file', png, { filename: 'c.png', contentType: 'image/png' })).status).toBe(404);
+      expect((await (http() as any).post(`/api/leave/${sp.body.id}/certificate`).set(auth(w.token)).attach('file', png, { filename: 'c.png', contentType: 'image/png' })).body.code).toBe('NOT_SICK_LEAVE');
+
+      // admin: every employee's balance; not for employees
+      const all = (await get('/api/leave/balances?date=2027-03-01', admin)).body;
+      expect(all.employees.find((e: any) => e.employeeId === w.id)).toMatchObject({ gender: 'woman', name: 'Employee LB1' });
+      expect((await get('/api/leave/balances', w.token)).status).toBe(403);
+      await put('/api/leave/policy', admin, { yearStart: 'calendar', prorateNewStaff: true, allowances: [] });
+    });
+
+    it('option 2: one yearly total that annual, sick, special and personal leave all cut; monthly limits stay per type', async () => {
+      expect((await put('/api/leave/policy', admin, { mode: 'total', yearStart: 'calendar', prorateNewStaff: true, allowances: [] })).body.code).toBe('TOTAL_REQUIRED');
+      const saved = (await put('/api/leave/policy', admin, {
+        mode: 'total', yearStart: 'calendar', prorateNewStaff: true,
+        total: { daysPerYear: 3, whenUsedUp: 'block', carryOverMaxHours: 0 },
+        allowances: [
+          { leaveType: 'annual', daysPerYear: 18, whenUsedUp: 'block', carryOverMaxHours: 0, maxDaysPerMonth: 1 },
+          { leaveType: 'personal', daysPerYear: null, whenUsedUp: 'block', carryOverMaxHours: 0, maxDaysPerMonth: 2 },
+        ],
+      })).body;
+      expect(saved).toMatchObject({ mode: 'total', total: { daysPerYear: 3, whenUsedUp: 'block' } });
+      expect(saved.allowances.find((x: any) => x.leaveType === 'personal').daysPerYear).toBeNull();
+      const t1 = await addEmployee('TT1', { hiredOn: '2020-01-01' });
+      const bal = async () => (await get('/api/leave/balance?date=2027-05-03', t1.token)).body;
+      const b0 = await bal();
+      const perDay = b0.hoursPerDay;
+      expect(b0.mode).toBe('total');
+      expect(b0.types.map((x: any) => x.leaveType)).toEqual(['annual', 'sick', 'special', 'personal']);
+      expect(b0.total.totalHours).toBeCloseTo(3 * perDay, 1);
+      // annual 1 day + sick 1 day cut the same total
+      expect((await post('/api/leave', t1.token, { leaveType: 'annual', startDate: '2027-05-03', endDate: '2027-05-03' })).status).toBe(201);
+      expect((await post('/api/leave', t1.token, { leaveType: 'sick', startDate: '2027-05-04', endDate: '2027-05-04' })).status).toBe(201);
+      const b1 = await bal();
+      expect(b1.total.leftHours).toBeCloseTo(perDay, 1);
+      expect(b1.types[0].usedHours + b1.types[0].pendingHours).toBeCloseTo(perDay, 1);
+      expect(b1.types[1].usedHours + b1.types[1].pendingHours).toBeCloseTo(perDay, 1);
+      // the annual monthly limit (1 day) still applies; special leave would go over the total
+      expect((await post('/api/leave', t1.token, { leaveType: 'annual', startDate: '2027-05-05', endDate: '2027-05-05' })).body.code).toBe('MONTHLY_LIMIT');
+      expect((await post('/api/leave', t1.token, { leaveType: 'special', startDate: '2027-05-05', endDate: '2027-05-06' })).body.code).toBe('LEAVE_BALANCE');
+      expect((await post('/api/leave', t1.token, { leaveType: 'personal', startDate: '2027-05-05', endDate: '2027-05-05' })).status).toBe(201);
+      expect((await bal()).total.leftHours).toBeCloseTo(0, 1);
+      // back to option 1: the days per type were kept
+      const back = (await put('/api/leave/policy', admin, { mode: 'per_type', yearStart: 'calendar', prorateNewStaff: true, allowances: saved.allowances })).body;
+      expect(back).toMatchObject({ mode: 'per_type', total: { daysPerYear: 3 } });
+      expect((await bal()).types.map((x: any) => x.leaveType)).toEqual(['annual']);
+      await put('/api/leave/policy', admin, { yearStart: 'calendar', prorateNewStaff: true, allowances: [] });
+    });
+
+    it('monthly limit per leave type: at most N days a month (approved + waiting), a request across two months counts in each', async () => {
+      await put('/api/leave/policy', admin, {
+        yearStart: 'calendar', prorateNewStaff: true,
+        allowances: [{ leaveType: 'sick', daysPerYear: 30, whenUsedUp: 'block', carryOverMaxHours: 0, maxDaysPerMonth: 2 }],
+      });
+      expect((await get('/api/leave/policy', admin)).body.allowances[0].maxDaysPerMonth).toBe(2);
+      expect((await put('/api/leave/policy', admin, { yearStart: 'calendar', prorateNewStaff: true, allowances: [{ leaveType: 'sick', daysPerYear: 30, whenUsedUp: 'block', maxDaysPerMonth: 40 }] })).status).toBe(400);
+      const ml = await addEmployee('ML1', { hiredOn: '2020-01-01' });
+      // Monday 2027-06-07 and Tuesday 2027-06-08: 2 days in June = the limit
+      expect((await post('/api/leave', ml.token, { leaveType: 'sick', startDate: '2027-06-07', endDate: '2027-06-08' })).status).toBe(201);
+      const b = (await get('/api/leave/balance?date=2027-06-15', ml.token)).body;
+      expect(b.month).toBe('2027-06');
+      expect(b.types[0]).toMatchObject({ maxDaysPerMonth: 2, monthUsedDays: 2 });
+      // a third day in June is refused, even a half day
+      const third = await post('/api/leave', ml.token, { leaveType: 'sick', startDate: '2027-06-14', endDate: '2027-06-14', halfDay: true });
+      expect(third.body).toMatchObject({ code: 'MONTHLY_LIMIT', details: { month: '2027-06', takenDays: 2, needDays: 0.5 } });
+      // Wed 30 June - Fri 2 July: 1 day in June (over) -> refused; 1 July - 2 July only: fine
+      expect((await post('/api/leave', ml.token, { leaveType: 'sick', startDate: '2027-06-30', endDate: '2027-07-02' })).body.code).toBe('MONTHLY_LIMIT');
+      expect((await post('/api/leave', ml.token, { leaveType: 'sick', startDate: '2027-07-01', endDate: '2027-07-02' })).status).toBe(201);
+      await put('/api/leave/policy', admin, { yearStart: 'calendar', prorateNewStaff: true, allowances: [] });
+    });
+
+    it('department minimum staff at work: annual / special leave below it is refused; sick leave is not', async () => {
+      const dep = (await post('/api/departments', admin, { name: 'Min Staff Dept' })).body;
+      expect((await put(`/api/leave/min-staff/${dep.id}`, emp.E1.token, { minStaffAtWork: 2 })).status).toBe(403);
+      expect((await put(`/api/leave/min-staff/${dep.id}`, admin, { minStaffAtWork: 2 })).body.minStaffAtWork).toBe(2);
+      expect((await get('/api/departments', admin)).body.find((d: any) => d.id === dep.id).minStaffAtWork).toBe(2);
+      const a1 = await addEmployee('MS1', { departmentId: dep.id });
+      const a2 = await addEmployee('MS2', { departmentId: dep.id });
+      await addEmployee('MS3', { departmentId: dep.id });
+      // 3 staff, at least 2 at work: one person off on Mon 2027-08-02 is fine
+      expect((await post('/api/leave', a1.token, { leaveType: 'annual', startDate: '2027-08-02', endDate: '2027-08-03' })).status).toBe(201);
+      const st = (await get('/api/leave/staffing?start=2027-08-02&end=2027-08-04', a2.token)).body;
+      expect(st).toMatchObject({ department: 'Min Staff Dept', minStaffAtWork: 2, total: 3 });
+      expect(st.days.map((d: any) => [d.date, d.alreadyAway, d.ok])).toEqual([['2027-08-02', 1, false], ['2027-08-03', 1, false], ['2027-08-04', 0, true]]);
+      // a second person on the same day: refused for annual / special, allowed for sick
+      const refused = await post('/api/leave', a2.token, { leaveType: 'special', startDate: '2027-08-03', endDate: '2027-08-04' });
+      expect(refused.body).toMatchObject({ code: 'DEPT_MIN_STAFF', details: { date: '2027-08-03', alreadyAway: 1, total: 3 } });
+      expect((await post('/api/leave', a2.token, { leaveType: 'annual', startDate: '2027-08-04', endDate: '2027-08-04' })).status).toBe(201);
+      expect((await post('/api/leave', a2.token, { leaveType: 'sick', startDate: '2027-08-02', endDate: '2027-08-02' })).status).toBe(201);
+      // no rule: no limit
+      await put(`/api/leave/min-staff/${dep.id}`, admin, { minStaffAtWork: null });
+      expect((await get('/api/leave/staffing?start=2027-08-02&end=2027-08-02', a2.token)).body).toEqual({});
+    });
+
+    it('top-level positions: their leave goes to the special approvers, not the department approver', async () => {
+      const dep = (await post('/api/departments', admin, { name: 'Ops Top' })).body;
+      const director = (await post('/api/positions', admin, { name: 'Director Top' })).body;
+      const clerk = (await post('/api/positions', admin, { name: 'Clerk Top' })).body;
+      expect((await put(`/api/leave/position-levels/${director.id}`, emp.E1.token, { level: 'top' })).status).toBe(403);
+      expect((await put(`/api/leave/position-levels/${director.id}`, admin, { level: 'boss' })).status).toBe(400);
+      expect((await put(`/api/leave/position-levels/${director.id}`, admin, { level: 'top' })).body.level).toBe('top');
+      expect((await get('/api/positions', admin)).body.find((p: any) => p.id === director.id).level).toBe('top');
+
+      const deptApprover = await addEmployee('TL1', { departmentId: dep.id, positionId: clerk.id });
+      const head = await addEmployee('TL2', { departmentId: dep.id, positionId: director.id });
+      const worker = await addEmployee('TL3', { departmentId: dep.id, positionId: clerk.id });
+      const ceo = await addEmployee('TL4', { positionId: director.id });
+      const ceo2 = await addEmployee('TL5', { positionId: director.id });
+      await put(`/api/leave/approvers/${dep.id}`, admin, { employeeIds: [deptApprover.id] });
+      expect((await put('/api/leave/top-approvers', worker.token, { employeeIds: [ceo.id] })).status).toBe(403);
+      expect((await put('/api/leave/top-approvers', admin, { employeeIds: [ceo.id, ceo2.id] })).body.map((a: any) => a.id).sort()).toEqual([ceo.id, ceo2.id].sort());
+
+      const ask = (t: string, d: string) => post('/api/leave', t, { leaveType: 'annual', startDate: d, endDate: d });
+      const headLeave = (await ask(head.token, '2027-04-05')).body;
+      const workerLeave = (await ask(worker.token, '2027-04-06')).body;
+      const ceoLeave = (await ask(ceo.token, '2027-04-07')).body;
+
+      // department approver: only the staff-level worker
+      expect((await get('/api/leave/approvals', deptApprover.token)).body.map((l: any) => l.id)).toEqual([workerLeave.id]);
+      expect((await post(`/api/leave/approvals/${headLeave.id}/approve`, deptApprover.token)).status).toBe(404);
+      // approvers may read the balance of people whose leave they decide, not of others
+      expect((await get(`/api/leave/balance?employeeId=${worker.id}`, deptApprover.token)).status).toBe(200);
+      expect((await get(`/api/leave/balance?employeeId=${head.id}`, deptApprover.token)).status).toBe(403);
+      expect((await get(`/api/leave/balance?employeeId=${worker.id}`, ceo.token)).status).toBe(403);
+      // top-level approver: the head of department, and the other top approver's leave, not staff-level people
+      const ceoSees = (await get('/api/leave/approvals', ceo.token)).body;
+      expect(ceoSees.map((l: any) => l.id)).toEqual([headLeave.id]);
+      expect(ceoSees[0]).toMatchObject({ topLevel: true, position: 'Director Top', department: 'Ops Top' });
+      expect((await get('/api/leave/approvals/summary', ceo.token)).body).toMatchObject({ isApprover: true, topLevel: true, pending: 1, departments: [] });
+      expect((await post(`/api/leave/approvals/${workerLeave.id}/approve`, ceo.token)).status).toBe(404);
+      expect((await post(`/api/leave/approvals/${ceoLeave.id}/approve`, ceo.token)).body.code).toBe('OWN_REQUEST');
+      expect((await get('/api/leave/approvals', ceo2.token)).body.map((l: any) => l.id).sort()).toEqual([headLeave.id, ceoLeave.id].sort());
+
+      expect((await post(`/api/leave/approvals/${headLeave.id}/approve`, ceo.token)).body.status).toBe('approved');
+      expect((await post(`/api/leave/approvals/${ceoLeave.id}/approve`, ceo2.token)).body.status).toBe('approved');
+      expect((await post(`/api/leave/approvals/${workerLeave.id}/approve`, deptApprover.token)).body.status).toBe('approved');
+
+      // back to Staff level: the head's next request goes to the department approver again
+      await put(`/api/leave/position-levels/${director.id}`, admin, { level: 'staff' });
+      const next = (await ask(head.token, '2027-04-12')).body;
+      expect((await get('/api/leave/approvals', deptApprover.token)).body.map((l: any) => l.id)).toEqual([next.id]);
+      expect((await get('/api/leave/approvals', ceo.token)).body).toEqual([]);
+      await put('/api/leave/top-approvers', admin, { employeeIds: [] });
+      expect((await get('/api/leave/approvals/summary', ceo.token)).body.isApprover).toBe(false);
+    });
+
+    it('Log in with Telegram button: connected accounts sign in; unknown, forged or old data are refused', async () => {
+      const { signTelegramLogin } = await import('../src/common/telegram-login-widget');
+      const TOKEN = '7000001:TEST-bot-token'; // set as the staff bot token by the Telegram Mini App test
+      expect((await (http() as any).get('/api/auth/telegram/login-config')).body.botUsername).toBeTruthy();
+      const e = await addEmployee('TGW1');
+      await pool.query('UPDATE users SET telegram_user_id = 4242 WHERE employee_id = $1', [e.id]);
+      const widget = (id: number, ageSeconds = 30, token = TOKEN) => {
+        const f = { id, first_name: 'Dara', username: 'dara_tg', auth_date: Math.floor(Date.now() / 1000) - ageSeconds };
+        return { ...f, hash: signTelegramLogin(f, token) };
+      };
+      const ok = await (http() as any).post('/api/auth/telegram/widget').send(widget(4242));
+      expect(ok.status).toBe(200);
+      expect(ok.body.user.employee.id).toBe(e.id);
+      expect(String(ok.headers['set-cookie'])).toContain('qra_rt');
+      expect((await get('/api/attendance/today', ok.body.accessToken)).status).toBe(200);
+      // the same confirmation cannot sign in twice
+      const once = widget(4242, 10);
+      expect((await (http() as any).post('/api/auth/telegram/widget').send(once)).status).toBe(200);
+      expect((await (http() as any).post('/api/auth/telegram/widget').send(once)).body.code).toBe('TELEGRAM_USED');
+      expect((await (http() as any).post('/api/auth/telegram/widget').send(widget(5151))).body.code).toBe('TELEGRAM_NOT_LINKED');
+      expect((await (http() as any).post('/api/auth/telegram/widget').send(widget(4242, 30, '1:other'))).body.code).toBe('TELEGRAM_INVALID');
+      expect((await (http() as any).post('/api/auth/telegram/widget').send(widget(4242, 7200))).body.code).toBe('TELEGRAM_INVALID');
+      expect((await (http() as any).post('/api/auth/telegram/widget').send({ ...widget(4242), extra: 1 })).status).toBe(400);
+      // HR sees who connected Telegram
+      const row = (await get('/api/employees?search=TGW1', admin)).body.items[0];
+      expect(row.telegram).toEqual({ username: 'dara_tg' });
+      // a disabled account cannot sign in with Telegram either
+      await pool.query(`UPDATE users SET status = 'disabled' WHERE employee_id = $1`, [e.id]);
+      expect((await (http() as any).post('/api/auth/telegram/widget').send(widget(4242, 50))).body.code).toBe('ACCOUNT_DISABLED');
+    });
+
+    it('leave rules: annual 2 working days ahead, maternity 90 / paternity 7 days, leave by hours', async () => {
+      const mom = await addEmployee('LR1');
+      const dad = await addEmployee('LR2');
+      const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+      // off unless the company chooses it
+      expect((await get('/api/leave/rules', mom.token)).body).toMatchObject({ annualNoticeWorkdays: 0, annualEarliest: null, annualWholeDays: false });
+      const half = await post('/api/leave', dad.token, { leaveType: 'annual', startDate: shiftDays(today, -7), endDate: shiftDays(today, -7), halfDay: true });
+      expect(half.status === 201 || half.body.code === 'NO_WORKING_DAYS').toBe(true);
+      await put('/api/settings/attendance-rules', admin, { annualNoticeDays: 2, annualWholeDays: true });
+      const rules = (await get('/api/leave/rules', mom.token)).body;
+      // today + 2 days, Saturday and Sunday not counted (Friday -> Tuesday, Thursday -> Monday, Monday -> Wednesday)
+      const weekday = (d: string) => ((new Date(`${d}T00:00:00Z`).getUTCDay() + 6) % 7) + 1;
+      let earliest = today;
+      for (let n = 0; n < 2; ) { earliest = shiftDays(earliest, 1); if (weekday(earliest) <= 5) n++; }
+      expect(rules).toMatchObject({ annualNoticeWorkdays: 2, annualEarliest: earliest, maternityDays: 90, paternityDays: 7 });
+      expect(weekday(rules.annualEarliest)).toBeLessThanOrEqual(5);
+
+      const tooSoon = await post('/api/leave', mom.token, { leaveType: 'annual', startDate: shiftDays(earliest, -1), endDate: shiftDays(earliest, -1) });
+      expect(tooSoon.body).toMatchObject({ code: 'ANNUAL_NOTICE', details: { earliest } });
+      // annual leave is whole days only
+      expect((await post('/api/leave', mom.token, { leaveType: 'annual', startDate: earliest, endDate: earliest, halfDay: true })).body.code).toBe('BAD_RANGE');
+      expect((await post('/api/leave', mom.token, { leaveType: 'annual', startDate: earliest, endDate: earliest, startTime: '09:00', endTime: '10:00' })).body.code).toBe('BAD_RANGE');
+      expect((await post('/api/leave', mom.token, { leaveType: 'annual', startDate: earliest, endDate: earliest })).body.status).toBe('pending');
+      // HR entering it for someone is not limited
+      expect((await post('/api/leave', admin, { employeeId: dad.id, leaveType: 'annual', startDate: today, endDate: today })).status).toBe(201);
+
+      // maternity 90 / paternity 7 calendar days: the end date follows from the start date
+      const m = (await post('/api/leave', mom.token, { leaveType: 'maternity', startDate: '2027-06-01', endDate: '2027-06-01' })).body;
+      expect(m).toMatchObject({ leaveType: 'maternity', startDate: '2027-06-01', endDate: '2027-08-29', days: 90 });
+      const pat = (await post('/api/leave', dad.token, { leaveType: 'paternity', startDate: '2027-06-01', endDate: '2027-07-30' })).body;
+      expect(pat).toMatchObject({ leaveType: 'paternity', endDate: '2027-06-07', days: 7 });
+      expect((await post('/api/leave', dad.token, { leaveType: 'paternity', startDate: '2027-07-01', endDate: '2027-07-01', startTime: '09:00', endTime: '10:00' })).body.code).toBe('BAD_RANGE');
+
+      // leave by hours: one day, a time range; two by-hours leaves on one day only if they do not overlap
+      const h = (await post('/api/leave', dad.token, { leaveType: 'special', startDate: '2027-09-06', endDate: '2027-09-09', startTime: '09:00', endTime: '11:00' })).body;
+      expect(h).toMatchObject({ startDate: '2027-09-06', endDate: '2027-09-06', startTime: '09:00', endTime: '11:00', hours: 2 });
+      expect(h.days).toBeGreaterThan(0);
+      expect(h.days).toBeLessThan(1);
+      expect((await post('/api/leave', dad.token, { leaveType: 'special', startDate: '2027-09-06', endDate: '2027-09-06', startTime: '10:00', endTime: '12:00' })).body.code).toBe('LEAVE_OVERLAP');
+      expect((await post('/api/leave', dad.token, { leaveType: 'special', startDate: '2027-09-06', endDate: '2027-09-06', startTime: '14:00', endTime: '15:30' })).body.hours).toBe(1.5);
+      expect((await post('/api/leave', dad.token, { leaveType: 'sick', startDate: '2027-09-06', endDate: '2027-09-06' })).body.code).toBe('LEAVE_OVERLAP');
+      expect((await post('/api/leave', dad.token, { leaveType: 'special', startDate: '2027-09-07', endDate: '2027-09-07', startTime: '11:00', endTime: '10:00' })).body.code).toBe('BAD_TIME');
+      expect((await post('/api/leave', dad.token, { leaveType: 'special', startDate: '2027-09-07', endDate: '2027-09-07', startTime: '9:00', endTime: '10:00' })).status).toBe(400);
+
+      await put('/api/settings/attendance-rules', admin, { annualNoticeDays: 0, annualWholeDays: false });
+
+      // once approved, the day shows the hours (not a full leave day)
+      const todayHours = (await post('/api/leave', mom.token, { leaveType: 'special', startDate: today, endDate: today, startTime: '09:00', endTime: '11:00' })).body;
+      expect((await post(`/api/leave/${todayHours.id}/approve`, admin)).body.status).toBe('approved');
+      const day = (await get(`/api/attendance/history?employeeId=${mom.id}&from=${today}&to=${today}`, admin)).body.days[0];
+      expect(day).toMatchObject({ leaveHours: 2, leaveType: 'special' });
+      expect(day.status).not.toBe('leave');
+      expect(day.flags).toContain('hourly_leave');
+    });
+
+    it('Manager-level positions approve staff of their own department; their own leave goes to the top-level approvers', async () => {
+      const tech = (await post('/api/departments', admin, { name: 'Tech Mgr' })).body;
+      const sales = (await post('/api/departments', admin, { name: 'Sales Mgr' })).body;
+      const chiefPos = (await post('/api/positions', admin, { name: 'Chief Mgr' })).body;
+      const officerPos = (await post('/api/positions', admin, { name: 'Officer Mgr' })).body;
+      const ceoPos = (await post('/api/positions', admin, { name: 'CEO Mgr' })).body;
+      expect((await put(`/api/leave/position-levels/${chiefPos.id}`, admin, { level: 'manager' })).body.level).toBe('manager');
+      await put(`/api/leave/position-levels/${ceoPos.id}`, admin, { level: 'top' });
+
+      const chief = await addEmployee('MG1', { departmentId: tech.id, positionId: chiefPos.id });
+      const officer = await addEmployee('MG2', { departmentId: tech.id, positionId: officerPos.id });
+      const salesOfficer = await addEmployee('MG3', { departmentId: sales.id, positionId: officerPos.id });
+      const salesChief = await addEmployee('MG4', { departmentId: sales.id, positionId: chiefPos.id });
+      const ceo = await addEmployee('MG5', { positionId: ceoPos.id });
+      await put('/api/leave/top-approvers', admin, { employeeIds: [ceo.id] });
+      expect((await get('/api/leave/department-managers', admin)).body[tech.id].map((m: any) => m.id)).toEqual([chief.id]);
+
+      // managers still scan like staff (not "no scan")
+      expect((await get('/api/attendance/today', chief.token)).body.noScan).toBe(false);
+      expect((await get('/api/leave/approvals/summary', chief.token)).body).toMatchObject({ isApprover: true, departments: ['Tech Mgr'], topLevel: false });
+
+      const ask = (t: string, d: string) => post('/api/leave', t, { leaveType: 'annual', startDate: d, endDate: d });
+      const officerLeave = (await ask(officer.token, '2027-05-03')).body;
+      const salesLeave = (await ask(salesOfficer.token, '2027-05-04')).body;
+      const chiefLeave = (await ask(chief.token, '2027-05-05')).body;
+
+      // the Tech chief sees only Tech staff; not Sales, not their own
+      expect((await get('/api/leave/approvals', chief.token)).body.map((l: any) => l.id)).toEqual([officerLeave.id]);
+      expect((await post(`/api/leave/approvals/${salesLeave.id}/approve`, chief.token)).status).toBe(404);
+      expect((await post(`/api/leave/approvals/${chiefLeave.id}/approve`, chief.token)).status).toBe(404);
+      // another department's manager cannot decide it either; the CEO gets the manager's leave
+      expect((await post(`/api/leave/approvals/${chiefLeave.id}/approve`, salesChief.token)).status).toBe(404);
+      const ceoList = (await get('/api/leave/approvals', ceo.token)).body;
+      expect(ceoList.map((l: any) => l.id)).toEqual([chiefLeave.id]);
+      expect(ceoList[0].level).toBe('manager');
+
+      expect((await post(`/api/leave/approvals/${officerLeave.id}/approve`, chief.token)).body.status).toBe('approved');
+      expect((await post(`/api/leave/approvals/${salesLeave.id}/approve`, salesChief.token)).body.status).toBe('approved');
+      expect((await post(`/api/leave/approvals/${chiefLeave.id}/approve`, ceo.token)).body.status).toBe('approved');
+
+      // back to Staff: no Approvals button any more
+      await put(`/api/leave/position-levels/${chiefPos.id}`, admin, { level: 'staff' });
+      expect((await get('/api/leave/approvals/summary', chief.token)).body.isApprover).toBe(false);
+      await put('/api/leave/top-approvers', admin, { employeeIds: [] });
+    });
+
+    it('top management (Top-level position) does not need to scan: present, never late or absent', async () => {
+      const ceoPos = (await post('/api/positions', admin, { name: 'CEO NoScan' })).body;
+      await put(`/api/leave/position-levels/${ceoPos.id}`, admin, { level: 'top' });
+      const boss = await addEmployee('NS1', { positionId: ceoPos.id });
+      const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+      const yesterday = shiftDays(today, -1);
+
+      // never scanned: present (no scan), not absent
+      const live = (await get(`/api/attendance/live?date=${yesterday}`, admin)).body;
+      const row = live.rows.find((r: any) => r.employeeId === boss.id || r.employee?.id === boss.id || r.id === boss.id);
+      expect(row).toBeTruthy();
+      expect(row.status ?? row.summary?.status).toBe('present');
+      expect(JSON.stringify(row)).toContain('no_scan');
+      expect((await get('/api/attendance/today', boss.token)).body.noScan).toBe(true);
+
+      // a fingerprint punch late in the day: kept, but never late
+      const key = (await post('/api/integrations/keys', admin, { name: 'NS bridge' })).body.key;
+      const punch = await (http() as any).post('/api/integrations/punches').set('x-api-key', key)
+        .send({ punches: [{ employeeCode: 'NS1', time: `${yesterday}T23:00:00+07:00`, externalId: 'NS1:late', type: 'check_in' }] });
+      expect(punch.body.results[0]).toMatchObject({ result: 'created', status: 'on_time' });
+      const hist = (await get(`/api/attendance/history?employeeId=${boss.id}&from=${yesterday}&to=${yesterday}`, admin)).body;
+      expect(hist.days[0]).toMatchObject({ status: 'present', lateMinutes: 0, flags: ['no_scan'] });
+      expect(hist.days[0].records[0]).toMatchObject({ status: 'on_time', source: 'zkteco' });
+      expect(hist.totals).toMatchObject({ present: 1, late: 0, absent: 0 });
+
+      // back to Staff level: the same day without a scan would be absent again
+      await put(`/api/leave/position-levels/${ceoPos.id}`, admin, { level: 'staff' });
+      expect((await get('/api/attendance/today', boss.token)).body.noScan).toBe(false);
+    });
+
+    it('employee photo: upload (only real images), shown in the profile, then removed', async () => {
+      const id = emp.E1.id;
+      const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a9690000000049454e44ae426082', 'hex');
+      const up = await (http() as any).post(`/api/employees/${id}/photo`).set(auth(admin)).attach('file', png, { filename: 'face.png', contentType: 'image/png' });
+      expect(up.status).toBe(201);
+      expect(up.body.profilePhoto).toMatch(/^\/uploads\/photo-[\w-]+\.png$/);
+      expect((await get(`/api/employees/${id}`, admin)).body.profilePhoto).toBe(up.body.profilePhoto);
+      expect((await get('/api/auth/me', emp.E1.token)).body.employee.photo).toBe(up.body.profilePhoto);
+      const fake = await (http() as any).post(`/api/employees/${id}/photo`).set(auth(admin)).attach('file', Buffer.from('not an image'), { filename: 'x.png', contentType: 'image/png' });
+      expect(fake.body.code).toBe('BAD_FILE_TYPE');
+      expect((await (http() as any).delete(`/api/employees/${id}/photo`).set(auth(emp.E1.token))).status).toBe(403);
+      expect((await (http() as any).delete(`/api/employees/${id}/photo`).set(auth(admin))).body).toEqual({ profilePhoto: null });
+      expect((await get(`/api/employees/${id}`, admin)).body.profilePhoto).toBeNull();
+    });
+
+    it('department leave approvers approve their department in the staff app (not their own, not other departments)', async () => {
+      const ops = (await post('/api/departments', admin, { name: 'Ops Approve' })).body;
+      const tech = (await post('/api/departments', admin, { name: 'Tech Approve' })).body;
+      const boss = await addEmployee('AP1', { departmentId: ops.id });
+      const staff = await addEmployee('AP2', { departmentId: ops.id });
+      const other = await addEmployee('AP3', { departmentId: tech.id });
+
+      // only admins / HR assign approvers
+      expect((await put(`/api/leave/approvers/${ops.id}`, staff.token, { employeeIds: [staff.id] })).status).toBe(403);
+      const set = await put(`/api/leave/approvers/${ops.id}`, admin, { employeeIds: [boss.id] });
+      expect(set.status).toBe(200);
+      expect(set.body.map((a: any) => a.id)).toEqual([boss.id]);
+      expect((await get('/api/leave/approvers', admin)).body[ops.id].map((a: any) => a.id)).toEqual([boss.id]);
+      expect((await get('/api/leave/approvals/summary', staff.token)).body).toMatchObject({ isApprover: false, pending: 0 });
+
+      const leave = (t: string, start: string) => post('/api/leave', t, { leaveType: 'annual', startDate: start, endDate: start, reason: 'test' });
+      const mine = (await leave(staff.token, '2027-03-01')).body;
+      const otherDept = (await leave(other.token, '2027-03-02')).body;
+      const own = (await leave(boss.token, '2027-03-03')).body;
+      expect(mine.status).toBe('pending');
+
+      const sum = (await get('/api/leave/approvals/summary', boss.token)).body;
+      expect(sum).toMatchObject({ isApprover: true, pending: 1, departments: ['Ops Approve'] });
+      const pending = (await get('/api/leave/approvals', boss.token)).body;
+      expect(pending.map((l: any) => l.id)).toEqual([mine.id]); // not the other department, not their own
+
+      expect((await post(`/api/leave/approvals/${otherDept.id}/approve`, boss.token)).status).toBe(404);
+      expect((await post(`/api/leave/approvals/${own.id}/approve`, boss.token)).body.code).toBe('OWN_REQUEST');
+      expect((await post(`/api/leave/approvals/${mine.id}/approve`, staff.token)).body.code).toBe('NOT_APPROVER');
+
+      const ok = await post(`/api/leave/approvals/${mine.id}/approve`, boss.token, { note: 'Enjoy' });
+      expect(ok.status).toBe(200);
+      expect(ok.body).toMatchObject({ status: 'approved', reviewNote: 'Enjoy', approvedBy: 'Employee AP1' });
+      expect((await post(`/api/leave/approvals/${mine.id}/reject`, boss.token)).body.code).toBe('ALREADY_REVIEWED');
+      expect((await get('/api/leave/approvals?status=done', boss.token)).body.map((l: any) => l.id)).toEqual([mine.id]);
+      expect((await get('/api/leave', staff.token)).body.find((l: any) => l.id === mine.id).status).toBe('approved');
+
+      // HR / admins can still decide any request
+      expect((await post(`/api/leave/${otherDept.id}/approve`, admin)).body.status).toBe('approved');
+      expect((await post(`/api/leave/${own.id}/reject`, admin, { note: 'Busy month' })).body.status).toBe('rejected');
+
+      // removing the approver hides the Approvals button again
+      expect((await put(`/api/leave/approvers/${ops.id}`, admin, { employeeIds: [] })).body).toEqual([]);
+      expect((await get('/api/leave/approvals/summary', boss.token)).body.isApprover).toBe(false);
+      expect((await put(`/api/leave/approvers/${ops.id}`, admin, { employeeIds: ['00000000-0000-4000-8000-000000000000'] })).body.code).toBe('BAD_EMPLOYEE');
     });
 
     it('integrations: ZKTeco punches land in the same table, idempotently', async () => {
@@ -1058,6 +1766,57 @@ describe('QR attendance (e2e)', () => {
       const r2 = await (http() as any).post('/api/integrations/punches').set('x-api-key', key).send(body);
       expect(r2.body.created).toBe(0);
       expect((await (http() as any).post('/api/integrations/punches').set('x-api-key', 'qra_wrong').send(body)).status).toBe(401);
+    });
+
+    it('integrations: fingerprint ID 16 matches employee 016 (leading zeros), but not when two employees could match', async () => {
+      const key = (await post('/api/integrations/keys', admin, { name: 'ZK zeros' })).body.key;
+      expect((await post('/api/employees', admin, { employeeCode: '016', name: 'Zero Lead', password: PASSWORD })).status).toBe(201);
+      const day = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+      const send = (code: string, id: string) => (http() as any).post('/api/integrations/punches').set('x-api-key', key)
+        .send({ punches: [{ employeeCode: code, time: `${day}T08:00:00+07:00`, externalId: id }] });
+      expect((await send('16', 'Z:16')).body.results[0].result).toBe('created');
+      expect((await send('0016', 'Z:0016')).body.results[0].result).toBe('created');
+      expect((await pool.query(`SELECT count(*)::int AS n FROM attendance a JOIN employees e ON e.id = a.employee_id WHERE e.employee_code = '016' AND a.source = 'zkteco'`)).rows[0].n).toBe(2);
+      // "16" and "016" both exist: the exact one wins; "0016" is ambiguous and is not guessed.
+      expect((await post('/api/employees', admin, { employeeCode: '16', name: 'Exact Sixteen', password: PASSWORD })).status).toBe(201);
+      expect((await send('16', 'Z:16b')).body.results[0].result).toBe('created');
+      expect((await pool.query(`SELECT count(*)::int AS n FROM attendance a JOIN employees e ON e.id = a.employee_id WHERE e.employee_code = '16'`)).rows[0].n).toBe(1);
+      expect((await send('0016', 'Z:0016b')).body.results[0].result).toBe('unknown_employee');
+    });
+
+    it('integrations: API key permissions; a "read" key reads data but never changes it', async () => {
+      const keyGet = (url: string, key: string) => (http() as any).get(url).set('x-api-key', key);
+      const sendOnly = (await post('/api/integrations/keys', admin, { name: 'Bridge (send only)' })).body;
+      expect(sendOnly.scopes).toEqual(['punches']);
+      const reader = (await post('/api/integrations/keys', admin, { name: 'ERP (read)', scopes: ['read'] })).body;
+      expect(reader.scopes).toEqual(['read']);
+      expect((await post('/api/integrations/keys', admin, { name: 'x', scopes: ['delete'] })).status).toBe(400);
+      expect((await get('/api/integrations/keys', admin)).body.find((k: any) => k.id === reader.id).scopes).toEqual(['read']);
+
+      // read endpoints
+      const list = await keyGet('/api/employees', reader.key);
+      expect(list.status).toBe(200);
+      expect(list.body.items.length).toBeGreaterThan(0);
+      expect((await keyGet(`/api/employees/${emp.E1.id}`, reader.key)).status).toBe(200);
+      const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+      expect((await keyGet(`/api/attendance/live?date=${today}`, reader.key)).body.counts.total).toBeGreaterThan(0);
+      expect((await keyGet('/api/attendance/records', reader.key)).status).toBe(200);
+      for (const url of ['/api/branches', '/api/departments', '/api/positions', '/api/schedules', '/api/holidays', '/api/leave', '/api/corrections', '/api/overtime', '/api/companies/current', `/api/reports/daily?date=${today}`]) {
+        expect([url, (await keyGet(url, reader.key)).status]).toEqual([url, 200]);
+      }
+      const csv = await keyGet(`/api/reports/export?type=daily&date=${today}&format=csv`, reader.key);
+      expect(csv.status).toBe(200);
+      expect(csv.headers['content-type']).toContain('text/csv');
+
+      // never anything else: other endpoints, writes, wrong permission, revoked
+      expect((await keyGet('/api/employees/old-accounts', reader.key)).status).toBe(401);
+      expect((await keyGet('/api/settings/attendance-rules', reader.key)).status).toBe(401);
+      expect((await keyGet('/api/payroll/runs', reader.key)).status).toBe(401);
+      expect((await (http() as any).post('/api/employees').set('x-api-key', reader.key).send({ employeeCode: 'HACK', name: 'x' })).status).toBe(401);
+      expect((await (http() as any).post('/api/integrations/punches').set('x-api-key', reader.key).send({ punches: [{ employeeCode: 'E1', time: new Date().toISOString(), externalId: 'r1' }] })).body.code).toBe('API_KEY_SCOPE');
+      expect((await keyGet('/api/employees', sendOnly.key)).status).toBe(401);
+      await post(`/api/integrations/keys/${reader.id}/revoke`, admin);
+      expect((await keyGet('/api/employees', reader.key)).status).toBe(401);
     });
 
     it('audit log records admin changes', async () => {
@@ -1131,6 +1890,143 @@ describe('QR attendance (e2e)', () => {
       await settle();
       expect(sentTo(-100555)).toHaveLength(0);
       await put('/api/settings/attendance-rules', admin, { allowButtonCheckin: false });
+
+      // Topics: a group admin sends a command inside a topic; staff leave, manager leave and check-ins each go there
+      const inTopic = (text: string, thread: number | null, fromId = 900, topicName?: string, extra: object = {}) => {
+        const u: any = groupMsg(text);
+        u.message.chat.is_forum = true;
+        u.message.from.id = fromId;
+        if (thread) Object.assign(u.message, { is_topic_message: true, message_thread_id: thread, ...(topicName ? { reply_to_message: { forum_topic_created: { name: topicName } } } : {}) });
+        Object.assign(u.message, extra);
+        return u;
+      };
+      const topicsNow = async () => (await get('/api/telegram-groups', admin)).body.groups[0];
+      const realTransport = tg.transport;
+      const deadThreads = new Map<number, string>();
+      tg.transport = async (method, body: any, bot) => {
+        if (method === 'getChatMember') return { ok: true, result: { status: body.user_id === 900 ? 'administrator' : 'member' } };
+        if (deadThreads.has(body.message_thread_id)) return { ok: false, description: deadThreads.get(body.message_thread_id) };
+        return realTransport(method, body, bot);
+      };
+      await put(`/api/telegram-groups/${g.id}`, admin, { events: ['leave'], branchId: null });
+      tg.sent.length = 0;
+      await hook(inTopic('/leave_staff@mysoft_admin_bot', 11, 901, 'A')); // not a group admin
+      expect(sentTo(-100555)[0].body).toMatchObject({ message_thread_id: 11, text: expect.stringContaining('Only admins') });
+      await hook(inTopic('/leave_staff@another_bot', 11, 900, 'A')); // another bot's command
+      await hook(inTopic('/leave_staff now', 11, 900, 'A')); // not a command of ours
+      expect((await topicsNow()).topics.every((x: any) => x.general || !x.gets.length)).toBe(true);
+      tg.sent.length = 0;
+      await hook(inTopic('/leave_staff@mysoft_admin_bot', 11, 900, 'Leave A'));
+      await hook(inTopic('/leave_manager', 12, 1087968824, undefined, { sender_chat: { id: -100555 } })); // anonymous admin
+      await hook(inTopic('/attendance', null)); // General
+      expect(sentTo(-100555).map((m) => m.body.message_thread_id ?? null)).toEqual([11, 12, null]);
+      const shape = async () => (await topicsNow()).topics.map((x: any) => [x.name, x.gets]);
+      const topicId = async (name: string | null) => (await topicsNow()).topics.find((x: any) => x.name === name).id;
+      expect((await topicsNow()).events).toEqual(['check_in', 'check_out', 'leave']);
+      expect(await shape()).toEqual([['General', ['check_in', 'check_out']], ['A', ['leave_staff']], [null, ['leave_manager']]]);
+
+      const chiefPos = (await post('/api/positions', admin, { name: 'Chief Topic' })).body;
+      const bossPos = (await post('/api/positions', admin, { name: 'Boss Topic' })).body;
+      await put(`/api/leave/position-levels/${chiefPos.id}`, admin, { level: 'manager' });
+      await put(`/api/leave/position-levels/${bossPos.id}`, admin, { level: 'top' });
+      const chief = await addEmployee('TOPIC1', { positionId: chiefPos.id });
+      const boss = await addEmployee('TOPIC2', { positionId: bossPos.id });
+      const clerk = await addEmployee('TOPIC3');
+      let day = 70;
+      const leaveOf = async (who: { token: string }) => {
+        tg.sent.length = 0;
+        const on = shiftDays(new Date().toISOString().slice(0, 10), day++);
+        expect((await post('/api/leave', who.token, { leaveType: 'sick', startDate: on, endDate: on, reason: 'Topic' })).status).toBe(201);
+        await settle();
+        return sentTo(-100555).map((m) => m.body.message_thread_id ?? null);
+      };
+      expect(await leaveOf(clerk)).toEqual([11]);
+      expect(await leaveOf(chief)).toEqual([12]);
+      expect(await leaveOf(boss)).toEqual([12]);
+
+      // scans from a fingerprint machine are posted in General when fresh; old ones are only saved
+      const { key } = (await post('/api/integrations/keys', admin, { name: 'Topic bridge' })).body;
+      const machine = (id: string, time: Date) => (http() as any).post('/api/integrations/punches').set('x-api-key', key)
+        .send({ punches: [{ employeeCode: 'TOPIC3', time: time.toISOString(), type: 'check_in', externalId: id }] });
+      tg.sent.length = 0;
+      expect((await machine('topic-old', new Date(Date.now() - 3 * 86400_000))).body.created).toBe(1);
+      await settle();
+      expect(sentTo(-100555)).toHaveLength(0);
+      const fresh = (await machine('topic-new', new Date())).body;
+      expect(Object.keys(fresh.results[0]).sort()).toEqual(['externalId', 'result', 'status', 'type']);
+      await settle();
+      expect(sentTo(-100555).map((m) => [m.body.message_thread_id ?? null, m.body.text.split(' (')[0]])).toEqual([[null, '🟢 Employee TOPIC3']]);
+      tg.sent.length = 0;
+      await machine('topic-new', new Date()); // the same scan again
+      await settle();
+      expect(sentTo(-100555)).toHaveLength(0);
+
+      // a test per topic; a closed topic falls back to General, a deleted one is forgotten; "Use General" on the page
+      expect((await post(`/api/telegram-groups/${g.id}/test`, admin, { topicId: await topicId(null) })).body).toEqual({ ok: true });
+      expect(sentTo(-100555)[0].body).toMatchObject({ message_thread_id: 12, text: expect.stringContaining('managers') });
+      deadThreads.set(11, 'Bad Request: TOPIC_CLOSED');
+      expect(await leaveOf(clerk)).toEqual([null]);
+      expect((await post(`/api/telegram-groups/${g.id}/test`, admin, { topicId: await topicId('A') })).body.code).toBe('TOPIC_UNUSABLE');
+      expect((await shape())[1]).toEqual(['A', ['leave_staff']]);
+      deadThreads.set(11, 'Bad Request: message thread not found');
+      expect(await leaveOf(clerk)).toEqual([null]);
+      expect((await topicsNow()).active).toBe(true);
+      expect(await shape()).toEqual([['General', ['check_in', 'check_out', 'leave_staff']], [null, ['leave_manager']]]);
+
+      // Names follow Telegram; renaming, adding and removing here is done in Telegram too
+      deadThreads.clear();
+      const base = `/api/telegram-groups/${g.id}/topics`;
+      await hook(inTopic('', 12, 900, undefined, { forum_topic_edited: { name: 'Leave B' } }));
+      await hook(inTopic('', 12, 900, undefined, { forum_topic_edited: { icon_custom_emoji_id: '1' } }));
+      await hook(inTopic('hi', 12, 901, 'Old name'));
+      await hook(inTopic('', 20, 900, undefined, { forum_topic_created: { name: 'News' } }));
+      await hook(inTopic('', null, 900, undefined, { forum_topic_edited: { name: 'Main' } }));
+      expect(await shape()).toEqual([['Main', ['check_in', 'check_out', 'leave_staff']], ['Leave B', ['leave_manager']], ['News', []]]);
+      const answers: Record<string, any> = { createForumTopic: { ok: true, result: { message_thread_id: 30 } } };
+      const calls: any[] = [];
+      const topicTransport = tg.transport;
+      tg.transport = async (method, body: any, bot) => {
+        if (!/ForumTopic/.test(method)) return topicTransport(method, body, bot);
+        calls.push([method, body.message_thread_id ?? null, body.name ?? null]);
+        return answers[method] ?? { ok: true, result: true };
+      };
+      expect((await put(`${base}/${await topicId('Main')}`, admin, { name: 'General' })).status).toBe(200);
+      expect((await put(`${base}/${await topicId('Leave B')}`, admin, { name: '  Managers  ' })).status).toBe(200);
+      expect((await post(base, admin, { name: 'Fix scans', gets: ['correction', 'leave_staff'] })).status).toBe(201);
+      expect(calls).toEqual([['editGeneralForumTopic', null, 'General'], ['editForumTopic', 12, 'Managers'], ['createForumTopic', null, 'Fix scans']]);
+      expect(await shape()).toEqual([['General', ['check_in', 'check_out']], ['Managers', ['leave_manager']], ['News', []], ['Fix scans', ['leave_staff', 'correction']]]);
+      expect((await topicsNow()).events).toEqual(['check_in', 'check_out', 'leave', 'correction']);
+      expect(await leaveOf(clerk)).toEqual([30]);
+      await put(`${base}/${await topicId('News')}`, admin, { take: 'leave_staff' });
+      expect(await leaveOf(clerk)).toEqual([20]);
+      tg.sent.length = 0;
+      expect((await post('/api/corrections', clerk.token, { workDate: shiftDays(new Date().toISOString().slice(0, 10), -2), attendanceType: 'check_out', time: '17:05', reason: 'Topic fix' })).status).toBe(201);
+      await settle();
+      expect(sentTo(-100555).map((m) => m.body.message_thread_id)).toEqual([30]);
+      expect((await post(base, admin, { name: ' ' })).status).toBe(400);
+      expect((await post(base, emp.E1.token, { name: 'X' })).status).toBe(403);
+      // without the right in Telegram nothing changes here
+      for (const m of ['createForumTopic', 'editForumTopic', 'closeForumTopic']) answers[m] = { ok: false, description: 'Bad Request: not enough rights to manage topics' };
+      const before = await shape();
+      expect((await post(base, admin, { name: 'No' })).body.code).toBe('TOPIC_RIGHTS');
+      expect((await put(`${base}/${await topicId('News')}`, admin, { name: 'No' })).body.code).toBe('TOPIC_RIGHTS');
+      expect((await (http() as any).delete(`${base}/${await topicId('News')}`).set(auth(admin))).body.code).toBe('TOPIC_RIGHTS');
+      expect(await shape()).toEqual(before);
+      delete answers.closeForumTopic;
+      expect((await (http() as any).delete(`${base}/${await topicId('News')}`).set(auth(admin))).status).toBe(200);
+      expect((await (http() as any).delete(`${base}/${await topicId('General')}`).set(auth(admin))).body.code).toBe('GENERAL_TOPIC');
+      await hook(inTopic('', 20, 900, undefined, { forum_topic_closed: {} }));
+      expect(await leaveOf(clerk)).toEqual([null]);
+      expect((await shape()).map((x: any) => x[0])).toEqual(['General', 'Managers', 'Fix scans']);
+      // "/topic" only lists a topic
+      await hook(inTopic('/topic@mysoft_admin_bot', 40, 900, 'Listed'));
+      expect((await shape()).at(-1)).toEqual(['Listed', []]);
+      // a topic deleted in Telegram
+      answers.editForumTopic = { ok: false, description: 'Bad Request: TOPIC_ID_INVALID' };
+      expect((await put(`${base}/${await topicId('Listed')}`, admin, { name: 'Z' })).body.code).toBe('TOPIC_GONE');
+      expect((await shape()).map((x: any) => x[0])).not.toContain('Listed');
+      tg.transport = topicTransport;
+      tg.transport = realTransport;
 
       // test message; group upgraded to a supergroup is followed; the bot removed from the group switches it off
       tg.sent.length = 0;

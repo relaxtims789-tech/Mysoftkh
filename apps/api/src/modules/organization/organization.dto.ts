@@ -43,6 +43,9 @@ export class UpdateRulesDto {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() allowEmployeeCorrections?: boolean;
   @ApiPropertyOptional({ description: 'Check-in / check-out buttons on the phone without scanning the QR (GPS + phone still checked)' })
   @IsOptional() @IsBoolean() allowButtonCheckin?: boolean;
+  @ApiPropertyOptional({ description: 'Staff check out once a day on the phone' }) @IsOptional() @IsBoolean() oneCheckOut?: boolean;
+  @ApiPropertyOptional({ example: 2, description: 'Annual leave: working days of notice (0 = none)' }) @IsOptional() @IsInt() @Min(0) @Max(30) annualNoticeDays?: number;
+  @ApiPropertyOptional({ description: 'Annual leave only in full days' }) @IsOptional() @IsBoolean() annualWholeDays?: boolean;
 }
 
 export class BranchDto {
@@ -72,6 +75,14 @@ export class ScheduleDto {
   @ApiProperty({ example: 5, description: 'Grace for early check-out and lunch return' }) @IsInt() @Min(0) @Max(120) graceMinutes: number;
   @ApiProperty({ example: [1, 2, 3, 4, 5], description: 'ISO weekdays, 1 = Monday' })
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(7) @IsInt({ each: true }) @Min(1, { each: true }) @Max(7, { each: true }) workDays: number[];
+  @ApiPropertyOptional({ example: '07:00', description: 'Staff cannot check in before this (working days); null = no limit' })
+  @IsOptional() @Matches(HHMM, { message: 'Check-in time must be HH:MM' }) checkInFrom?: string | null;
+  @ApiPropertyOptional({ description: 'Staff cannot check in after this; null = no limit' })
+  @IsOptional() @Matches(HHMM, { message: 'Check-in time must be HH:MM' }) checkInTo?: string | null;
+  @ApiPropertyOptional({ description: 'Staff cannot check out before this; null = no limit' })
+  @IsOptional() @Matches(HHMM, { message: 'Check-out time must be HH:MM' }) checkOutFrom?: string | null;
+  @ApiPropertyOptional({ example: '20:00', description: 'Staff cannot check out after this; null = no limit' })
+  @IsOptional() @Matches(HHMM, { message: 'Check-out time must be HH:MM' }) checkOutTo?: string | null;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() isDefault?: boolean;
   @ApiPropertyOptional({ enum: ['active', 'inactive'] }) @IsOptional() @IsIn(['active', 'inactive']) status?: string;
 }

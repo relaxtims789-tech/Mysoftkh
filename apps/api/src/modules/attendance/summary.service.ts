@@ -4,7 +4,7 @@ import { AuthUser } from '../../common/auth';
 import { scopeEmployees, Where } from '../../common/sql';
 import { DayPunch, DaySummary, summarizeDay } from '../../domain/daily-summary';
 import { Schedule } from '../../domain/punch-rules';
-import { dateRange, isoWeekday } from '../../domain/time';
+import { dateRange, isoWeekday, timeToMinutes } from '../../domain/time';
 import { CompanyContextService } from '../core/company-context.service';
 
 export interface SummaryEmployee {
@@ -21,6 +21,8 @@ export interface SummaryEmployee {
   status: string;
   profilePhoto: string | null;
   hiredOn: string | null;
+  /** Top-level position: no scan needed (see DayContext.noScan). */
+  noScan: boolean;
 }
 
 export interface SummaryFilter {
@@ -69,7 +71,7 @@ export class AttendanceSummaryService {
       w.add(`(e.status = 'active' OR EXISTS (SELECT 1 FROM attendance a WHERE a.employee_id = e.id AND a.work_date BETWEEN ? AND ? AND NOT a.is_void))`, from, to);
     }
     const empRows = await this.db.query(
-      `SELECT e.id, e.employee_code, e.name, e.department_id, d.name AS department, e.position_id, p.name AS position,
+      `SELECT e.id, e.employee_code, e.name, e.department_id, d.name AS department, e.position_id, p.name AS position, coalesce(p.level, 'staff') = 'top' AS no_scan,
               e.branch_id, b.name AS branch, e.schedule_id, e.status, e.profile_photo, e.hired_on
          FROM employees e
          LEFT JOIN departments d ON d.id = e.department_id
@@ -81,6 +83,7 @@ export class AttendanceSummaryService {
     const employees: SummaryEmployee[] = empRows.map((r) => ({
       id: r.id, employeeCode: r.employee_code, name: r.name, departmentId: r.department_id, department: r.department, positionId: r.position_id,
       position: r.position, branchId: r.branch_id, branch: r.branch, scheduleId: r.schedule_id, status: r.status, profilePhoto: r.profile_photo, hiredOn: r.hired_on,
+      noScan: !!r.no_scan,
     }));
     const ids = employees.map((e) => e.id);
 
@@ -125,17 +128,29 @@ export class AttendanceSummaryService {
         const dayPunches = myPunches?.get(date) ?? [];
         if (e.hiredOn && date < e.hiredOn && !dayPunches.length) continue;
         if (e.status !== 'active' && !dayPunches.length) continue;
-        const lv = myLeave.find((l) => l.start <= date && l.end >= date);
+        const lv = myLeave.find((l) => l.start <= date && l.end >= date && !l.startTime);
+        // Leave by hours on this date (possibly more than one): merged into the earliest start / latest end.
+        const hourly = myLeave.filter((l) => l.start === date && l.startTime && l.endTime);
+        const partialLeave = !lv && hourly.length
+          ? {
+              type: hourly[0].type,
+              start: Math.min(...hourly.map((l) => timeToMinutes(l.startTime!))),
+              end: Math.max(...hourly.map((l) => timeToMinutes(l.endTime!))),
+              hours: hourly.reduce((n, l) => n + (l.hours ?? 0), 0),
+            }
+          : null;
         list.push(
           summarizeDay(
             {
               date,
               when: date < now.date ? 'past' : date === now.date ? 'today' : 'future',
               nowMinutes: now.minutes,
+              noScan: e.noScan,
               schedule,
               weekday: isoWeekday(date),
               holiday: holidays.get(date) ?? null,
               leave: lv ? { type: lv.type } : null,
+              partialLeave,
               rules: company.rules,
             },
             dayPunches,

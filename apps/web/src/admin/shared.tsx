@@ -14,9 +14,9 @@ export function PageHead({ title, sub, children }: { title: string; sub?: ReactN
   );
 }
 
-export interface Named { id: string; name: string; status: string; employeeCount?: number }
+export interface Named { id: string; name: string; status: string; level?: "staff" | "manager" | "top"; employeeCount?: number; minStaffAtWork?: number | null }
 export interface Branch { id: string; name: string; code: string; address: string | null; latitude: number; longitude: number; radius: number | null; status: string; employeeCount?: number; activeQrCount?: number }
-export interface Schedule { id: string; name: string; startTime: string; endTime: string; lunchStart: string | null; lunchEnd: string | null; lateAfterMinutes: number; graceMinutes: number; workDays: number[]; isDefault: boolean; status: string; employeeCount?: number }
+export interface Schedule { id: string; name: string; startTime: string; endTime: string; lunchStart: string | null; lunchEnd: string | null; lateAfterMinutes: number; graceMinutes: number; workDays: number[]; isDefault: boolean; status: string; employeeCount?: number; checkInFrom: string | null; checkInTo: string | null; checkOutFrom: string | null; checkOutTo: string | null }
 
 /** Reference lists used by filters and forms, loaded once per page. */
 const cache = new Map<string, Promise<any>>();

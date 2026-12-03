@@ -104,6 +104,7 @@ export class DemoService implements OnModuleDestroy {
       [/^\/api\/settings\/attendance-rules$/, 'Attendance rules are fixed in the demo.'],
       [/^\/api\/(billing|platform)(\/|$)/, 'Billing is not available in the demo.'],
       [/^\/api\/public\/signup$/, 'Sign-up is not available in the demo.'],
+      [/^\/api\/employees\/[0-9a-f-]{36}\/join-account$/i, 'The shared demo sign-ins cannot be changed.'],
       [/^\/api\/integrations\/keys(\/|$)/, 'API keys are not available in the demo.'],
     ];
     return async (req: Request, res: Response, next: NextFunction) => {
@@ -111,7 +112,7 @@ export class DemoService implements OnModuleDestroy {
       const p = req.path;
       for (const [re, message] of fixed) if (re.test(p)) return deny(res, message);
       try {
-        const u = p.match(/^\/api\/users\/([0-9a-f-]{36})(\/reset-password)?$/i);
+        const u = p.match(/^\/api\/employees\/old-accounts\/([0-9a-f-]{36})(\/reset-password)?$/i);
         if (u) {
           const l = demoLogins();
           const hit = await this.db.maybeOne(
@@ -121,7 +122,7 @@ export class DemoService implements OnModuleDestroy {
           );
           if (hit) return deny(res, 'The shared demo sign-ins cannot be changed.');
         }
-        const e = p.match(/^\/api\/employees\/([0-9a-f-]{36})(\/reset-password)?$/i);
+        const e = p.match(/^\/api\/employees\/([0-9a-f-]{36})(\/reset-password|\/join-account)?$/i);
         if (e) {
           const hit = await this.db.maybeOne(
             `SELECT 1 FROM employees e JOIN companies c ON c.id = e.company_id WHERE e.id = $1 AND e.employee_code = $2 AND lower(c.code) = lower($3)`,

@@ -9,6 +9,7 @@ import { AuditService, diff } from '../audit/audit.service';
 import { CompanyContextService } from '../core/company-context.service';
 import { AuthService } from '../auth/auth.service';
 import { PASSWORD_RULE, PASSWORD_RULE_TEXT } from '../auth/auth.dto';
+import { AccessService } from './access.service';
 import { EMPLOYEE_CODE, EmployeeDto, EmployeeQuery, ImportEmployeesDto, UpdateEmployeeDto } from './employees.dto';
 
 const PAY_FIELDS = ['monthlySalary', 'hourlyRate', 'dependents', 'taxResident', 'nssfEnrolled', 'bankName', 'bankAccount', 'bankAccountName'] as const;
@@ -39,6 +40,7 @@ export function mapEmployee(r: any) {
     status: r.status,
     profilePhoto: r.profile_photo,
     hiredOn: r.hired_on,
+    gender: r.gender ?? null,
     monthlySalary: r.monthly_salary ?? null,
     hourlyRate: r.hourly_rate ?? null,
     dependents: r.dependents ?? 0,
@@ -49,6 +51,8 @@ export function mapEmployee(r: any) {
     bankAccountName: r.bank_account_name ?? null,
     device: r.device_status ? { status: r.device_status, name: r.device_name, lastUsedAt: r.device_last_used } : null,
     pendingDevices: r.pending_devices ?? 0,
+    role: (r.login_role ?? 'employee') as string,
+    telegram: r.telegram_linked ? { username: r.telegram_username ?? null } : null,
     createdAt: r.created_at,
   };
 }
@@ -56,7 +60,10 @@ export function mapEmployee(r: any) {
 const SELECT = `
   SELECT e.*, d.name AS department_name, p.name AS position_name, b.name AS branch_name, s.name AS schedule_name,
          dv.status AS device_status, dv.device_name, dv.last_used_at AS device_last_used,
-         (SELECT count(*) FROM devices x WHERE x.employee_id = e.id AND x.status = 'pending')::int AS pending_devices
+         (SELECT count(*) FROM devices x WHERE x.employee_id = e.id AND x.status = 'pending')::int AS pending_devices,
+         (SELECT u.telegram_username FROM users u WHERE u.employee_id = e.id AND u.telegram_user_id IS NOT NULL LIMIT 1) AS telegram_username,
+         EXISTS (SELECT 1 FROM users u WHERE u.employee_id = e.id AND u.telegram_user_id IS NOT NULL) AS telegram_linked,
+         (SELECT u.role FROM users u WHERE u.employee_id = e.id) AS login_role
     FROM employees e
     LEFT JOIN departments d ON d.id = e.department_id
     LEFT JOIN positions p ON p.id = e.position_id
@@ -67,7 +74,7 @@ const SELECT = `
 
 @Injectable()
 export class EmployeesService {
-  constructor(private readonly db: Db, private readonly audit: AuditService, private readonly auth: AuthService, private readonly ctx: CompanyContextService) {}
+  constructor(private readonly db: Db, private readonly audit: AuditService, private readonly auth: AuthService, private readonly access: AccessService, private readonly ctx: CompanyContextService) {}
 
   async list(companyId: string, user: AuthUser, q: EmployeeQuery) {
     const w = new Where().add('e.company_id = ?', companyId);
@@ -75,6 +82,7 @@ export class EmployeesService {
     if (q.status !== 'all') w.add('e.status = ?', q.status || 'active');
     w.addIf(q.departmentId, 'e.department_id = ?');
     w.addIf(q.branchId, 'e.branch_id = ?');
+    w.addIf(q.role, 'EXISTS (SELECT 1 FROM users u WHERE u.employee_id = e.id AND u.role = ?)');
     if (q.search?.trim()) {
       const like = `%${escapeLike(q.search.trim())}%`;
       w.add('(e.name ILIKE ? OR e.employee_code ILIKE ? OR e.phone ILIKE ? OR e.email ILIKE ?)', like, like, like, like);
@@ -96,7 +104,8 @@ export class EmployeesService {
          FROM devices WHERE employee_id = $1 ORDER BY registered_at DESC`,
       [id],
     );
-    return { ...hidePay(mapEmployee(r), user), login, devices };
+    const departmentIds = login?.role === 'manager' ? await this.access.departmentsOf(login.id) : [];
+    return { ...hidePay(mapEmployee(r), user), login, departmentIds, devices };
   }
 
   /** Company-owned reference ids must belong to the same company (never trust ids from the client). */
@@ -125,17 +134,19 @@ export class EmployeesService {
       const id = await this.db.tx(async (tx) => {
         const e = await tx.one(
           `INSERT INTO employees (company_id, employee_code, name, phone, email, department_id, position_id, branch_id, schedule_id, hired_on, status, monthly_salary, hourly_rate,
-                                  dependents, tax_resident, nssf_enrolled, bank_name, bank_account, bank_account_name)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) RETURNING *`,
+                                  dependents, tax_resident, nssf_enrolled, bank_name, bank_account, bank_account_name, gender)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) RETURNING *`,
           [companyId, dto.employeeCode.trim(), dto.name.trim(), dto.phone || null, dto.email?.toLowerCase() || null, dto.departmentId || null,
             dto.positionId || null, dto.branchId || null, dto.scheduleId || null, dto.hiredOn || null, dto.status ?? 'active', dto.monthlySalary ?? null, dto.hourlyRate ?? null,
-            dto.dependents ?? 0, dto.taxResident ?? true, dto.nssfEnrolled ?? true, dto.bankName?.trim() || null, dto.bankAccount?.trim() || null, dto.bankAccountName?.trim() || null],
+            dto.dependents ?? 0, dto.taxResident ?? true, dto.nssfEnrolled ?? true, dto.bankName?.trim() || null, dto.bankAccount?.trim() || null, dto.bankAccountName?.trim() || null, dto.gender || null],
         );
-        await tx.query(
+        const login = await tx.one(
           `INSERT INTO users (company_id, employee_id, username, name, role, password_hash, must_change_password, status, phone, phone_norm)
-           VALUES ($1, $2, $3, $4, 'employee', $5, true, $6, $7, $8)`,
+           VALUES ($1, $2, $3, $4, 'employee', $5, true, $6, $7, $8) RETURNING id, role`,
           [companyId, e.id, e.employee_code, e.name, hash, e.status === 'active' ? 'active' : 'disabled', e.phone, normalizePhone(e.phone)],
         );
+        await this.access.setRole(tx, companyId, login, dto.role, dto.departmentIds, actor, e.id, ip);
+        await this.access.syncLogin(tx, e.id);
         await this.audit.log({ companyId, userId: actor.id, action: 'create', module: 'employees', recordId: e.id, newValue: mapEmployee(e), ip }, tx);
         return e.id as string;
       });
@@ -151,6 +162,7 @@ export class EmployeesService {
 
   async update(companyId: string, id: string, dto: UpdateEmployeeDto, actor: AuthUser, ip: string) {
     const before = await this.get(companyId, id);
+    const login = before.login;
     await this.checkRefs(companyId, dto);
     if (before.status !== 'active' && dto.status === 'active') await this.ctx.assertStaffLimit(companyId, 1);
     const pick = <K extends keyof UpdateEmployeeDto>(k: K, cur: any) => (dto[k] !== undefined ? dto[k] || null : cur);
@@ -164,6 +176,7 @@ export class EmployeesService {
       branchId: pick('branchId', before.branchId),
       scheduleId: pick('scheduleId', before.scheduleId),
       hiredOn: pick('hiredOn', before.hiredOn),
+      gender: pick('gender', before.gender),
       monthlySalary: dto.monthlySalary !== undefined ? dto.monthlySalary : before.monthlySalary,
       hourlyRate: dto.hourlyRate !== undefined ? dto.hourlyRate : before.hourlyRate,
       dependents: dto.dependents ?? before.dependents,
@@ -174,29 +187,32 @@ export class EmployeesService {
       bankAccountName: dto.bankAccountName !== undefined ? dto.bankAccountName?.trim() || null : before.bankAccountName,
       status: dto.status ?? before.status,
     };
+    const statusChanged = next.status !== before.status;
+    if (statusChanged || next.employeeCode !== before.employeeCode || next.phone !== before.phone || next.email !== before.email) {
+      this.access.assertMayManage(actor, login?.role);
+    }
+    if (statusChanged && login?.id === actor.id) throw badRequest('You cannot disable yourself.', 'SELF_CHANGE');
     try {
       await this.db.tx(async (tx) => {
+        if (statusChanged && next.status !== 'active' && login?.role === 'company_admin') await this.access.assertOtherAdmin(companyId, login.id, tx);
         await tx.query(
           `UPDATE employees SET employee_code = $3, name = $4, phone = $5, email = $6, department_id = $7, position_id = $8, branch_id = $9,
                   schedule_id = $10, hired_on = $11, status = $12, monthly_salary = $13, hourly_rate = $14,
-                  dependents = $15, tax_resident = $16, nssf_enrolled = $17, bank_name = $18, bank_account = $19, bank_account_name = $20, updated_at = now()
+                  dependents = $15, tax_resident = $16, nssf_enrolled = $17, bank_name = $18, bank_account = $19, bank_account_name = $20, gender = $21, updated_at = now()
             WHERE company_id = $1 AND id = $2`,
           [companyId, id, next.employeeCode, next.name, next.phone, next.email, next.departmentId, next.positionId, next.branchId, next.scheduleId, next.hiredOn, next.status, next.monthlySalary, next.hourlyRate,
-            next.dependents, next.taxResident, next.nssfEnrolled, next.bankName, next.bankAccount, next.bankAccountName],
+            next.dependents, next.taxResident, next.nssfEnrolled, next.bankName, next.bankAccount, next.bankAccountName, next.gender],
         );
-        // Employee-role logins follow the employee ID, phone and status; staff logins keep their own username and phone.
-        await tx.query(
-          `UPDATE users SET name = $2, username = CASE WHEN role = 'employee' THEN $3 ELSE username END,
-                  phone = CASE WHEN role = 'employee' THEN $5 ELSE phone END, phone_norm = CASE WHEN role = 'employee' THEN $6 ELSE phone_norm END,
-                  status = CASE WHEN $4 = 'active' THEN status ELSE 'disabled' END, updated_at = now()
-            WHERE employee_id = $1`,
-          [id, next.name, next.employeeCode, next.status, next.phone, normalizePhone(next.phone)],
-        );
+        // The log-in follows the employee record and its status.
+        if (login) await this.access.setRole(tx, companyId, login, dto.role, dto.departmentIds, actor, id, ip);
+        const roleChanged = !!dto.role && dto.role !== login?.role;
+        await this.access.syncLogin(tx, id, { phone: roleChanged || next.phone !== before.phone, email: roleChanged || next.email !== before.email });
+        if (next.status !== 'active') await tx.query(`UPDATE users SET status = 'disabled', updated_at = now() WHERE employee_id = $1`, [id]);
         if (before.status === 'inactive' && next.status === 'active') {
-          await tx.query(`UPDATE users SET status = 'active' WHERE employee_id = $1 AND role = 'employee'`, [id]);
+          await tx.query(`UPDATE users SET status = 'active' WHERE employee_id = $1`, [id]);
         }
         const d = diff(
-          { employeeCode: before.employeeCode, name: before.name, phone: before.phone, email: before.email, departmentId: before.departmentId, positionId: before.positionId, branchId: before.branchId, scheduleId: before.scheduleId, hiredOn: before.hiredOn, status: before.status, monthlySalary: before.monthlySalary, hourlyRate: before.hourlyRate,
+          { employeeCode: before.employeeCode, name: before.name, phone: before.phone, email: before.email, departmentId: before.departmentId, positionId: before.positionId, branchId: before.branchId, scheduleId: before.scheduleId, hiredOn: before.hiredOn, gender: before.gender, status: before.status, monthlySalary: before.monthlySalary, hourlyRate: before.hourlyRate,
             dependents: before.dependents, taxResident: before.taxResident, nssfEnrolled: before.nssfEnrolled, bankName: before.bankName, bankAccount: before.bankAccount, bankAccountName: before.bankAccountName },
           next,
         );
@@ -223,6 +239,7 @@ export class EmployeesService {
   async resetPassword(companyId: string, id: string, actor: AuthUser, ip: string) {
     const emp = await this.get(companyId, id);
     if (!emp.login) throw notFound('Login');
+    this.access.assertMayManage(actor, emp.login.role);
     const password = tempPassword();
     await this.db.query('UPDATE users SET password_hash = $2, must_change_password = true, failed_logins = 0, locked_until = NULL, updated_at = now() WHERE id = $1', [emp.login.id, await hashPassword(password)]);
     await this.auth.revokeAll(emp.login.id);
@@ -241,11 +258,11 @@ export class EmployeesService {
     return { revoked: rows.length };
   }
 
-  async setPhoto(companyId: string, id: string, url: string, actor: AuthUser, ip: string) {
+  async setPhoto(companyId: string, id: string, url: string | null, actor: AuthUser, ip: string) {
     const before = await this.db.maybeOne('SELECT profile_photo FROM employees WHERE company_id = $1 AND id = $2', [companyId, id]);
     if (!before) throw notFound('Employee');
     await this.db.query('UPDATE employees SET profile_photo = $3, updated_at = now() WHERE company_id = $1 AND id = $2', [companyId, id, url]);
-    await this.audit.log({ companyId, userId: actor.id, action: 'update_photo', module: 'employees', recordId: id, oldValue: before, newValue: { profile_photo: url }, ip });
+    await this.audit.log({ companyId, userId: actor.id, action: url ? 'update_photo' : 'remove_photo', module: 'employees', recordId: id, oldValue: before, newValue: { profile_photo: url }, ip });
     return before.profile_photo as string | null;
   }
 
@@ -292,16 +309,18 @@ export class EmployeesService {
           code: r.employeeCode.trim(), name: r.name.trim(), phone: r.phone?.trim() || null, email: r.email?.trim().toLowerCase() || null,
           dep: await lookup('departments', r.department), pos: await lookup('positions', r.position), branch: await branchId(r.branch),
         };
-        const existing = await tx.maybeOne('SELECT id FROM employees WHERE company_id = $1 AND lower(employee_code) = lower($2)', [companyId, vals.code]);
+        const existing = await tx.maybeOne(
+          'SELECT e.id, e.phone, e.email, u.role FROM employees e LEFT JOIN users u ON u.employee_id = e.id WHERE e.company_id = $1 AND lower(e.employee_code) = lower($2)',
+          [companyId, vals.code],
+        );
         if (existing) {
+          if ((vals.phone && vals.phone !== existing.phone) || (vals.email && vals.email !== existing.email)) this.access.assertMayManage(actor, existing.role);
           await tx.query(
             `UPDATE employees SET name = $2, phone = coalesce($3, phone), email = coalesce($4, email), department_id = coalesce($5, department_id),
                     position_id = coalesce($6, position_id), branch_id = coalesce($7, branch_id), updated_at = now() WHERE id = $1`,
             [existing.id, vals.name, vals.phone, vals.email, vals.dep, vals.pos, vals.branch],
           );
-          if (vals.phone) {
-            await tx.query(`UPDATE users SET phone = $2, phone_norm = $3 WHERE employee_id = $1 AND role = 'employee'`, [existing.id, vals.phone, normalizePhone(vals.phone)]);
-          }
+          await this.access.syncLogin(tx, existing.id, { phone: !!vals.phone && vals.phone !== existing.phone, email: !!vals.email && vals.email !== existing.email });
           updated++;
         } else {
           const e = await tx.one(
